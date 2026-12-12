@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -23,12 +26,21 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug & Release APK
+      - name: Build Android APK
         working-directory: android
         run: gradle assembleDebug
+
+      - name: Copy APK as XWire-Android.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk XWire-Android.apk
 
       - name: Upload XWire-Android.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: XWire-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: XWire-Android.apk
+
+      - name: Attach XWire-Android.apk to v1.0.0 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.0 XWire-Android.apk --clobber || true
