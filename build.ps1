@@ -10,8 +10,12 @@ $csc = Join-Path $fx "csc.exe"
 $distDir = Join-Path $root "dist"
 $outExe = Join-Path $distDir "XWire.exe"
 $setupExe = Join-Path $distDir "XWire-Setup.exe"
+$portableZip = Join-Path $distDir "XWire-Windows-x64.zip"
+$shaFile = Join-Path $distDir "SHA256SUMS.txt"
 $logoPng = Join-Path $root "Assets\xwire-logo.png"
 $icoPath = Join-Path $root "Assets\XWire.ico"
+$manifestPath = Join-Path $root "Assets\app.manifest"
+$issPath = Join-Path $root "installer\XWire.iss"
 
 if (-not (Test-Path $distDir)) {
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
@@ -52,7 +56,7 @@ $refs = @(
     "$fx\WPF\PresentationFramework.dll"
 )
 
-# 2. Compile XWire.exe
+# 2. Compile XWire.exe with proper Win32 manifest & PE metadata
 Unlock-Target $outExe
 $sources = Get-ChildItem -Path (Join-Path $root "src") -Filter "*.cs" -Recurse | ForEach-Object { $_.FullName }
 
@@ -66,6 +70,9 @@ $argsList.Add("/platform:x64")
 $argsList.Add("/optimize+")
 $argsList.Add("/out:$outExe")
 $argsList.Add("/win32icon:$icoPath")
+if (Test-Path $manifestPath) {
+    $argsList.Add("/win32manifest:$manifestPath")
+}
 $argsList.Add("/resource:$logoPng,XWire.Logo.png")
 foreach ($r in $refs) { $argsList.Add("/reference:$r") }
 foreach ($s in $sources) { $argsList.Add($s) }
@@ -76,34 +83,58 @@ if ($LASTEXITCODE -ne 0) { throw "XWire.exe compilation failed with exit code $L
 $info = Get-Item $outExe
 Write-Output "Build succeeded: $($info.FullName) ($([Math]::Round($info.Length / 1KB, 1)) KB)"
 
-# 3. Compile standalone single-file Windows Installer (XWire-Setup.exe)
-Unlock-Target $setupExe
-$setupSources = Get-ChildItem -Path (Join-Path $root "installer") -Filter "*.cs" -Recurse | ForEach-Object { $_.FullName }
+# 3. Build clean portable ZIP package (no embedded executable resource)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$stageDir = Join-Path $distDir "_portable_stage"
+if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+Copy-Item $outExe $stageDir -Force
+Copy-Item $icoPath $stageDir -Force
+if (Test-Path (Join-Path $root "README.md")) {
+    Copy-Item (Join-Path $root "README.md") $stageDir -Force
+}
+if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $portableZip)
+Remove-Item $stageDir -Recurse -Force
+$zInfo = Get-Item $portableZip
+Write-Output "Portable ZIP succeeded: $($zInfo.FullName) ($([Math]::Round($zInfo.Length / 1KB, 1)) KB)"
 
-$setupArgs = New-Object System.Collections.Generic.List[string]
-$setupArgs.Add("/nologo")
-$setupArgs.Add("/codepage:65001")
-$setupArgs.Add("/warn:4")
-$setupArgs.Add("/warnaserror+")
-$setupArgs.Add("/target:winexe")
-$setupArgs.Add("/platform:x64")
-$setupArgs.Add("/optimize+")
-$setupArgs.Add("/out:$setupExe")
-$setupArgs.Add("/win32icon:$icoPath")
-$setupArgs.Add("/resource:$outExe,XWire.Payload.exe")
-$setupArgs.Add("/resource:$icoPath,XWire.Payload.ico")
-$setupArgs.Add("/resource:$logoPng,XWire.Logo.png")
-foreach ($r in $refs) { $setupArgs.Add("/reference:$r") }
-foreach ($s in $setupSources) { $setupArgs.Add($s) }
+# 4. Build standard Inno Setup installer if ISCC.exe is installed (avoids custom .NET resource-extractor false positives)
+$isccCandidates = @(
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    "C:\Program Files\Inno Setup 6\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+)
+$iscc = $isccCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
-Write-Output "Compiling XWire-Setup.exe (embedding XWire.exe + XWire.ico + logo)..."
-& $csc @setupArgs
-if ($LASTEXITCODE -ne 0) { throw "XWire-Setup.exe compilation failed with exit code $LASTEXITCODE" }
-$sInfo = Get-Item $setupExe
-Write-Output "Installer succeeded: $($sInfo.FullName) ($([Math]::Round($sInfo.Length / 1KB, 1)) KB)"
+if ($iscc -and (Test-Path $issPath)) {
+    Unlock-Target $setupExe
+    Write-Output "Compiling standard Inno Setup installer ($iscc)..."
+    & $iscc /Q $issPath
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
+    $sInfo = Get-Item $setupExe
+    Write-Output "Inno Setup installer succeeded: $($sInfo.FullName) ($([Math]::Round($sInfo.Length / 1KB, 1)) KB)"
+} else {
+    if (Test-Path $setupExe) {
+        Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
+    }
+    Write-Output "Inno Setup 6 not found; skipped legacy custom C# Setup.exe (distribute XWire.exe or XWire-Windows-x64.zip, or install Inno Setup 6)."
+}
+
+# 5. Generate SHA256SUMS.txt for release transparency
+$artifacts = @($outExe, $portableZip)
+if (Test-Path $setupExe) { $artifacts += $setupExe }
+$hashLines = foreach ($a in $artifacts) {
+    if (Test-Path $a) {
+        $h = (Get-FileHash -Path $a -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$h  $(Split-Path -Leaf $a)"
+    }
+}
+[System.IO.File]::WriteAllLines($shaFile, $hashLines)
+Write-Output "Checksums written: $shaFile"
 
 if (-not $SkipTests) {
-    # 4. Compile & run deterministic unit tests
+    # 6. Compile & run deterministic unit tests
     $testExe = Join-Path $root "tests\XWireTests.exe"
     $coreSources = Get-ChildItem -Path (Join-Path $root "src\Models"), (Join-Path $root "src\Services") -Filter "*.cs" -Recurse | ForEach-Object { $_.FullName }
     $testArgs = New-Object System.Collections.Generic.List[string]
@@ -126,15 +157,11 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
     Remove-Item $testExe -Force -ErrorAction SilentlyContinue
 
-    # 5. Smoke-test both XWire.exe and XWire-Setup.exe
+    # 7. Smoke-test XWire.exe
     Write-Output "Running XWire.exe WPF smoke test..."
     $p1 = Start-Process -FilePath $outExe -ArgumentList "--smoke-test" -Wait -PassThru
     if ($p1.ExitCode -ne 0) { throw "XWire.exe smoke test failed with exit code $($p1.ExitCode)" }
     Remove-Item (Join-Path $distDir "XWireData") -Recurse -Force -ErrorAction SilentlyContinue
-
-    Write-Output "Running XWire-Setup.exe installer smoke test..."
-    $p2 = Start-Process -FilePath $setupExe -ArgumentList "--smoke-test" -Wait -PassThru
-    if ($p2.ExitCode -ne 0) { throw "XWire-Setup.exe smoke test failed with exit code $($p2.ExitCode)" }
 
     Write-Output "All verification gates passed."
 }

@@ -1,0 +1,2 @@
+f6f5da61d1cab7be31b814439ca79e0db0dba0c051dd58ce6398bb18812a016c  XWire.exe
+10b1f7d32988d6f6fb1fd23eaf8edca53d44a7924c875dfe703105adc682f504  XWire-Windows-x64.zip

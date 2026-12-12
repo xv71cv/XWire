@@ -16,6 +16,12 @@ Türkiye internet sağlayıcıları için tek tıkla DPI aşım ve ayrık tünel
 - **Discord Onarım:** Önbellek temizliği, güncelleme takılma onarımı, Discord PTB / Standart indiricisi ve yedekli `hosts` kontrolü.
 - **Gelişmiş:** Windows servisleri, tam temizlik, manuel GoodbyeDPI / ByeDPI ayarları, TR/EN dil seçimi ve canlı loglar.
 
+## İndirme & Doğrulama
+
+- **Windows (Doğrudan Çalıştır):** [Releases](https://github.com/xv71cv/XWire/releases) sayfasından `XWire.exe` veya taşınabilir `XWire-Windows-x64.zip` dosyasını indir.
+- **Bütünlük Kontrolü:** Tüm Windows dosyalarının SHA-256 özetleri `dist/SHA256SUMS.txt` içinde paylaşılır.
+- **Şeffaflık:** Proje tamamen açık kaynaklıdır; dilersen aşağıdaki komutla kendi bilgisayarında sıfırdan derleyebilirsin.
+
 ## Derleme ve Doğrulama
 
 ```powershell
