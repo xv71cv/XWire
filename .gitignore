@@ -1,0 +1,17 @@
+# XWire runtime data & logs
+dist/XWireData/
+dist/XWire.old*.exe
+tests/XWireTests.exe
+
+# Android Gradle build outputs
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+
+# IDE / OS
+.vs/
+.idea/
+*.user
+Thumbs.db
+desktop.ini
