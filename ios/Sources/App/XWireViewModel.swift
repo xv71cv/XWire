@@ -21,10 +21,16 @@ final class XWireViewModel: ObservableObject {
         }
     }
     @Published var selectedDnsId: String {
-        didSet { UserDefaults.standard.set(selectedDnsId, forKey: "xwire_dns_id") }
+        didSet {
+            UserDefaults.standard.set(selectedDnsId, forKey: "xwire_dns_id")
+            refreshProfilePayloads()
+        }
     }
     @Published var splitOnly: Bool {
-        didSet { UserDefaults.standard.set(splitOnly, forKey: "xwire_split_only") }
+        didSet {
+            UserDefaults.standard.set(splitOnly, forKey: "xwire_split_only")
+            refreshProfilePayloads()
+        }
     }
     @Published var keepAliveInBackground: Bool {
         didSet { UserDefaults.standard.set(keepAliveInBackground, forKey: "xwire_keep_alive") }
@@ -204,12 +210,12 @@ final class XWireViewModel: ObservableObject {
         cfg.timeoutIntervalForResource = 6
         if isRunning && !isFullVpnBuild {
             cfg.connectionProxyDictionary = [
-                kCFNetworkProxiesHTTPEnable as String: 1,
-                kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
-                kCFNetworkProxiesHTTPPort as String: Int(proxyPort),
-                kCFNetworkProxiesHTTPSEnable as String: 1,
-                kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
-                kCFNetworkProxiesHTTPSPort as String: Int(proxyPort)
+                "HTTPEnable": 1,
+                "HTTPProxy": "127.0.0.1",
+                "HTTPPort": Int(proxyPort),
+                "HTTPSEnable": 1,
+                "HTTPSProxy": "127.0.0.1",
+                "HTTPSPort": Int(proxyPort)
             ]
         }
 
@@ -337,26 +343,34 @@ final class XWireViewModel: ObservableObject {
         if profileServer == nil {
             let server = LocalProfileServer(
                 port: profileServerPort,
-                dnsConfigProvider: { [weak self] in
-                    guard let self else { return "" }
-                    return MobileConfigGenerator.buildDnsProfileXml(
-                        provider: self.selectedDns,
-                        splitOnly: self.splitOnly
-                    )
-                },
-                pacScriptProvider: { [weak self] in
-                    guard let self else { return "function FindProxyForURL(u,h){return 'DIRECT';}" }
-                    return MobileConfigGenerator.buildPacScript(
-                        proxyPort: self.proxyPort,
-                        splitOnly: self.splitOnly
-                    )
-                }
+                dnsXml: MobileConfigGenerator.buildDnsProfileXml(
+                    provider: selectedDns,
+                    splitOnly: splitOnly
+                ),
+                pacJs: MobileConfigGenerator.buildPacScript(
+                    proxyPort: proxyPort,
+                    splitOnly: splitOnly
+                )
             )
             if server.start() {
                 profileServer = server
+                refreshProfilePayloads()
                 appendLog("Yerel profil sunucusu aktif: 127.0.0.1:\(profileServerPort)")
             }
         }
+    }
+
+    private func refreshProfilePayloads() {
+        profileServer?.updatePayloads(
+            dnsXml: MobileConfigGenerator.buildDnsProfileXml(
+                provider: selectedDns,
+                splitOnly: splitOnly
+            ),
+            pacJs: MobileConfigGenerator.buildPacScript(
+                proxyPort: proxyPort,
+                splitOnly: splitOnly
+            )
+        )
     }
 
     func appendLog(_ message: String) {

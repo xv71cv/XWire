@@ -9,31 +9,28 @@ final class LocalProfileServer {
     private let stateLock = NSLock()
     private var running = false
     private var listenSocket: Int32 = -1
-    private var dnsConfigProvider: () -> String
-    private var pacScriptProvider: () -> String
+    private var dnsXml: String
+    private var pacJs: String
     private let acceptQueue = DispatchQueue(label: "com.xv71cv.xwire.profileserver", qos: .utility)
 
     init(
         port: UInt16 = 10809,
-        dnsConfigProvider: @escaping () -> String,
-        pacScriptProvider: @escaping () -> String
+        dnsXml: String = "",
+        pacJs: String = ""
     ) {
         self.port = port
-        self.dnsConfigProvider = dnsConfigProvider
-        self.pacScriptProvider = pacScriptProvider
+        self.dnsXml = dnsXml
+        self.pacJs = pacJs
     }
 
     deinit {
         stop()
     }
 
-    func updateProviders(
-        dnsConfigProvider: @escaping () -> String,
-        pacScriptProvider: @escaping () -> String
-    ) {
+    func updatePayloads(dnsXml: String, pacJs: String) {
         stateLock.lock()
-        self.dnsConfigProvider = dnsConfigProvider
-        self.pacScriptProvider = pacScriptProvider
+        self.dnsXml = dnsXml
+        self.pacJs = pacJs
         stateLock.unlock()
     }
 
@@ -141,8 +138,8 @@ final class LocalProfileServer {
         let path = parts.count >= 2 ? String(parts[1]) : "/"
 
         stateLock.lock()
-        let dnsProvider = self.dnsConfigProvider
-        let pacProvider = self.pacScriptProvider
+        let currentDnsXml = self.dnsXml
+        let currentPacJs = self.pacJs
         stateLock.unlock()
 
         let status: String
@@ -154,12 +151,12 @@ final class LocalProfileServer {
             status = "200 OK"
             contentType = "application/x-apple-aspen-config; charset=utf-8"
             extraHeader = "Content-Disposition: attachment; filename=\"XWire-DNS.mobileconfig\"\r\n"
-            body = dnsProvider()
+            body = currentDnsXml
         } else if path.hasPrefix("/proxy.pac") {
             status = "200 OK"
             contentType = "application/x-ns-proxy-autoconfig; charset=utf-8"
             extraHeader = "Cache-Control: no-store\r\n"
-            body = pacProvider()
+            body = currentPacJs
         } else {
             status = "200 OK"
             contentType = "text/plain; charset=utf-8"
