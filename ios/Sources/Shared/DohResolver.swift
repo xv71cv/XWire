@@ -16,17 +16,21 @@ final class DohResolver {
 
     private static let prewarmHosts: [String] = [
         "discord.com", "gateway.discord.gg", "cdn.discordapp.com", "media.discordapp.net",
-        "status.discord.com", "www.roblox.com", "apis.roblox.com", "auth.roblox.com",
-        "games.roblox.com", "thumbnails.roblox.com", "assetdelivery.roblox.com",
-        "users.roblox.com", "friends.roblox.com", "presence.roblox.com",
-        "economy.roblox.com", "inventory.roblox.com", "avatar.roblox.com",
-        "locale.roblox.com", "tr.rbxcdn.com", "c0.rbxcdn.com"
+        "images-ext-1.discordapp.net", "status.discord.com",
+        "www.roblox.com", "apis.roblox.com", "auth.roblox.com", "games.roblox.com",
+        "gamejoin.roblox.com", "clientsettings.roblox.com", "catalog.roblox.com",
+        "thumbnails.roblox.com", "assetdelivery.roblox.com", "users.roblox.com",
+        "friends.roblox.com", "presence.roblox.com", "economy.roblox.com",
+        "inventory.roblox.com", "avatar.roblox.com", "locale.roblox.com",
+        "groups.roblox.com", "badges.roblox.com", "ecsv2.roblox.com",
+        "tr.rbxcdn.com", "c0.rbxcdn.com"
     ]
 
     private init() {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 2.0
         cfg.timeoutIntervalForResource = 2.5
+        cfg.httpMaximumConnectionsPerHost = 8
         cfg.connectionProxyDictionary = [:]
         if #available(iOS 17.0, *) {
             cfg.proxyConfigurations = []

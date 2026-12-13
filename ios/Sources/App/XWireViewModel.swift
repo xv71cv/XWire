@@ -57,6 +57,9 @@ final class XWireViewModel: ObservableObject {
     @Published var splitPackets: Int = 0
     @Published var discordPingMs: Int?
     @Published var robloxPingMs: Int?
+    @Published var activeBoostedGame: String? = nil
+    @Published var boostProgress: Double = 0.0
+    @Published var isBoostingAnim: Bool = false
     @Published var logs: [String] = []
     @Published var testResults: [ConnectionTestResult] = []
     @Published var isTesting: Bool = false
@@ -98,7 +101,7 @@ final class XWireViewModel: ObservableObject {
     }
 
     var pacUrlString: String {
-        "http://127.0.0.1:\(profileServerPort)/proxy.pac"
+        "http://127.0.0.1:\(profileServerPort)/proxy.pac?v=4"
     }
 
     var xwireProfileUrlString: String {
@@ -151,6 +154,33 @@ final class XWireViewModel: ObservableObject {
         } else {
             startService()
             runConnectionTests()
+        }
+    }
+
+    func boostGame(_ gameId: String) {
+        if gameId == "all" {
+            turboAllTraffic = true
+        } else {
+            turboAllTraffic = false
+        }
+        if !isRunning {
+            startService()
+        }
+
+        activeBoostedGame = gameId
+        isBoostingAnim = true
+        boostProgress = 0.15
+
+        Task {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            self.boostProgress = 0.55
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            self.boostProgress = 0.85
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            self.boostProgress = 1.0
+            self.isBoostingAnim = false
+            appendLog("GearUP Boost aktif: \(gameId.uppercased())")
+            self.runConnectionTests()
         }
     }
 

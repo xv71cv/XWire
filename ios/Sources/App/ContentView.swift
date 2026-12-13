@@ -3,13 +3,14 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var vm = XWireViewModel()
     @State private var selectedTab = 0
+    @State private var showProfileForm = true
 
-    private let bgMain = Color(red: 16/255, green: 17/255, blue: 22/255)
-    private let bgCard = Color(red: 25/255, green: 27/255, blue: 34/255)
-    private let bgInput = Color(red: 36/255, green: 39/255, blue: 49/255)
-    private let warpOrange = Color(red: 249/255, green: 115/255, blue: 22/255)
-    private let gearBlue = Color(red: 37/255, green: 99/255, blue: 235/255)
-    private let activeGreen = Color(red: 34/255, green: 197/255, blue: 94/255)
+    private let bgMain = Color(red: 11/255, green: 14/255, blue: 20/255)       // #0B0E14
+    private let bgCard = Color(red: 19/255, green: 24/255, blue: 34/255)       // #131822
+    private let bgInput = Color(red: 28/255, green: 35/255, blue: 49/255)      // #1C2331
+    private let neonGreen = Color(red: 0/255, green: 230/255, blue: 118/255)   // #00E676
+    private let cyberCyan = Color(red: 0/255, green: 176/255, blue: 255/255)   // #00B0FF
+    private let warnOrange = Color(red: 255/255, green: 145/255, blue: 0/255)
 
     var body: some View {
         ZStack {
@@ -17,17 +18,17 @@ struct ContentView: View {
 
             VStack(spacing: 0) {
                 headerView
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.top, 10)
                     .padding(.bottom, 10)
 
                 Picker("Sekme", selection: $selectedTab) {
-                    Text("XWire Profil").tag(0)
+                    Text("Boost").tag(0)
                     Text("Test & Ping").tag(1)
-                    Text("Gelişmiş").tag(2)
+                    Text("Ayarlar").tag(2)
                 }
                 .pickerStyle(.segmented)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
                 .padding(.bottom, 12)
 
                 ScrollView {
@@ -37,19 +38,24 @@ struct ContentView: View {
                         }
 
                         if selectedTab == 0 {
-                            mainBoostTab
+                            gearUpBoostTab
                         } else if selectedTab == 1 {
                             testAndPingTab
                         } else {
                             advancedTab
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.bottom, 28)
                 }
             }
         }
         .preferredColorScheme(.dark)
+        .onChange(of: vm.isSystemProfileVerified) { verified in
+            if verified {
+                showProfileForm = false
+            }
+        }
     }
 
     // MARK: - Header
@@ -59,42 +65,56 @@ struct ContentView: View {
             Image("XWireLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 42, height: 42)
+                .frame(width: 40, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("XWire")
-                    .font(.title3.bold())
-                    .foregroundColor(.white)
+                HStack(spacing: 6) {
+                    Text("XWire")
+                        .font(.title3.bold())
+                        .foregroundColor(.white)
 
-                Text("1.1.1.1 DoH · GearUP SNI Tüneli")
-                    .font(.caption)
-                    .foregroundColor(Color(white: 0.6))
+                    Text("GEARUP BOOST")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(neonGreen.opacity(0.18))
+                        .foregroundColor(neonGreen)
+                        .clipShape(Capsule())
+                }
+
+                Text("1.1.1.1 DoH · 3-Byte SNI Shredder")
+                    .font(.caption2)
+                    .foregroundColor(Color(white: 0.62))
             }
 
             Spacer()
 
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(vm.isRunning ? activeGreen : warpOrange)
-                    .frame(width: 8, height: 8)
-                Text(vm.isRunning ? "AKTİF" : "PASİF")
-                    .font(.caption2.bold())
-                    .foregroundColor(vm.isRunning ? activeGreen : warpOrange)
+            Button {
+                vm.connectOrBoost()
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(vm.isRunning ? neonGreen : warnOrange)
+                        .frame(width: 8, height: 8)
+                    Text(vm.isRunning ? "AKTİF" : "PASİF")
+                        .font(.caption2.bold())
+                        .foregroundColor(vm.isRunning ? neonGreen : warnOrange)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background((vm.isRunning ? neonGreen : warnOrange).opacity(0.15))
+                .clipShape(Capsule())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background((vm.isRunning ? activeGreen : warpOrange).opacity(0.16))
-            .clipShape(Capsule())
         }
     }
 
     private func noticeBanner(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "bolt.shield.fill")
-                .foregroundColor(warpOrange)
+            Image(systemName: "bolt.circle.fill")
+                .foregroundColor(cyberCyan)
             Text(text)
-                .font(.footnote)
+                .font(.caption)
                 .foregroundColor(.white)
             Spacer()
             Button {
@@ -109,248 +129,290 @@ struct ContentView: View {
         .background(bgCard)
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(warpOrange.opacity(0.45), lineWidth: 1)
+                .stroke(cyberCyan.opacity(0.45), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    // MARK: - Tab 1: XWire Native Profile + Booster
+    // MARK: - Tab 1: GearUP Game Booster
 
-    private var mainBoostTab: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 10) {
-                modeCard(
-                    selected: vm.turboAllTraffic,
-                    icon: "bolt.fill",
-                    title: "1.1.1.1 Turbo",
-                    subtitle: "Tüm Trafik",
-                    action: { vm.turboAllTraffic = true }
-                )
-
-                modeCard(
-                    selected: !vm.turboAllTraffic,
-                    icon: "gamecontroller.fill",
-                    title: "GearUP Split",
-                    subtitle: "Roblox & Discord",
-                    action: { vm.turboAllTraffic = false }
-                )
-            }
-
-            // Big Glowing Orb
-            Button {
-                vm.connectOrBoost()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    (vm.isRunning ? activeGreen : warpOrange).opacity(0.28),
-                                    bgCard
-                                ],
-                                center: .center,
-                                startRadius: 10,
-                                endRadius: 90
-                            )
-                        )
-                        .frame(width: 170, height: 170)
-                        .overlay(
-                            Circle()
-                                .stroke(
-                                    LinearGradient(
-                                        colors: vm.isRunning
-                                            ? [activeGreen, Color.teal]
-                                            : [warpOrange, gearBlue],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 4
-                                )
-                        )
-                        .shadow(color: (vm.isRunning ? activeGreen : warpOrange).opacity(0.35), radius: 18)
-
-                    VStack(spacing: 6) {
-                        Image(systemName: vm.isRunning ? "checkmark.shield.fill" : "power")
-                            .font(.system(size: 36, weight: .bold))
-                            .foregroundColor(vm.isRunning ? activeGreen : .white)
-
-                        Text(vm.isRunning ? "MOTOR AKTİF" : "BAŞLAT")
-                            .font(.subheadline.bold())
-                            .foregroundColor(.white)
-
-                        Text(vm.isRunning
-                             ? "Paket: \(vm.splitPackets) · Bağlantı: \(vm.totalConnections)"
-                             : "Dokun ve Başlat")
-                            .font(.caption2)
-                            .foregroundColor(Color(white: 0.72))
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-
+    private var gearUpBoostTab: some View {
+        VStack(spacing: 14) {
             if !vm.isFullVpnBuild {
-                ownProfileInstallerCard
+                profileSetupBanner
             }
 
-            // GearUP Game Booster Cards
-            VStack(alignment: .leading, spacing: 10) {
-                Text("GearUP Hızlı Başlat")
-                    .font(.subheadline.bold())
-                    .foregroundColor(.white)
+            activeBoostGaugeCard
 
-                gameBoosterRow(
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Oyun & Uygulama Kütüphanesi")
+                        .font(.subheadline.bold())
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text("TR Anti-DPI")
+                        .font(.caption2.bold())
+                        .foregroundColor(cyberCyan)
+                }
+
+                gearUpGameRow(
+                    id: "roblox",
                     icon: "gamecontroller.fill",
-                    color: gearBlue,
+                    accent: cyberCyan,
                     title: "Roblox",
-                    subtitle: "1.1.1.1 DoH + SNI Desync",
+                    subtitle: "Oyun Sunucuları · Asset & Thumbnail",
                     pingMs: vm.robloxPingMs,
-                    action: { vm.launchGame("roblox://", fallbackWeb: "https://www.roblox.com") }
+                    launchScheme: "roblox://",
+                    fallbackWeb: "https://www.roblox.com"
                 )
 
-                gameBoosterRow(
+                gearUpGameRow(
+                    id: "discord",
                     icon: "waveform.and.mic",
-                    color: Color(red: 88/255, green: 101/255, blue: 242/255),
+                    accent: Color(red: 88/255, green: 101/255, blue: 242/255),
                     title: "Discord",
-                    subtitle: "1.1.1.1 DoH + SNI Desync",
+                    subtitle: "Sesli Sohbet · Medya · Görseller",
                     pingMs: vm.discordPingMs,
-                    action: { vm.launchGame("discord://", fallbackWeb: "https://discord.com/app") }
+                    launchScheme: "discord://",
+                    fallbackWeb: "https://discord.com/app"
+                )
+
+                gearUpGameRow(
+                    id: "all",
+                    icon: "globe",
+                    accent: neonGreen,
+                    title: "Tüm İnternet (Turbo)",
+                    subtitle: "Safari ve Tüm Uygulamalar",
+                    pingMs: nil,
+                    launchScheme: "",
+                    fallbackWeb: ""
                 )
             }
             .padding(14)
             .background(bgCard)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-        }
-    }
-
-    private func modeCard(
-        selected: Bool,
-        icon: String,
-        title: String,
-        subtitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: icon)
-                        .font(.caption.bold())
-                    Text(title)
-                        .font(.caption.bold())
-                }
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundColor(Color(white: 0.72))
-            }
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(selected ? gearBlue.opacity(0.32) : bgCard)
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(selected ? gearBlue : Color.white.opacity(0.08), lineWidth: 1.2)
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color.white.opacity(0.06), lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
         }
     }
 
-    private var ownProfileInstallerCard: some View {
+    private var profileSetupBanner: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("XWire Kendi Profilini Kur (WireGuard Yok)")
-                    .font(.subheadline.bold())
-                    .foregroundColor(.white)
-                Spacer()
-                if vm.isSystemProfileVerified {
-                    Text("DOĞRULANDI")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(activeGreen.opacity(0.2))
-                        .foregroundColor(activeGreen)
-                        .clipShape(Capsule())
-                }
-            }
-
-            Text("Wi-Fi adını yazarsan tek tıkla kendi iOS profili hem Şifreli 1.1.1.1 DNS'i hem otomatik proxy tünelini kurar. (İstersen boş bırakıp sadece DNS + PAC da kullanabilirsin.)")
-                .font(.caption)
-                .foregroundColor(Color(white: 0.72))
-
-            TextField("Ev Wi-Fi Adı (SSID - isteğe bağlı)", text: $vm.wifiSsid)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(10)
-                .background(bgInput)
-                .cornerRadius(8)
-                .foregroundColor(.white)
-                .font(.subheadline)
-
-            SecureField("Wi-Fi Şifresi (boşsa açık ağ)", text: $vm.wifiPassword)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(10)
-                .background(bgInput)
-                .cornerRadius(8)
-                .foregroundColor(.white)
-                .font(.subheadline)
-
             Button {
-                vm.installOwnXWireProfile()
+                withAnimation {
+                    showProfileForm.toggle()
+                }
             } label: {
-                Label("Tek Tıkla XWire Kendi Profilini Kur (.mobileconfig)", systemImage: "shield.checkered")
-                    .font(.caption.bold())
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(gearBlue)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                HStack {
+                    Image(systemName: vm.isSystemProfileVerified ? "checkmark.seal.fill" : "shield.lefthalf.filled")
+                        .foregroundColor(vm.isSystemProfileVerified ? neonGreen : cyberCyan)
+                    Text(vm.isSystemProfileVerified
+                         ? "XWire iOS Tünel Profili Aktif (Yenile)"
+                         : "XWire Kendi Profilini Kur (1 Kez)")
+                        .font(.subheadline.bold())
+                        .foregroundColor(.white)
+                    Spacer()
+                    Image(systemName: showProfileForm ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                        .foregroundColor(.gray)
+                }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    vm.copyPacUrl()
-                } label: {
-                    Label("Tünel Adresini Kopyala", systemImage: "doc.on.doc")
-                        .font(.caption2.bold())
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(bgInput)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
+            if showProfileForm {
+                Text("Güncellemeyi kurduktan sonra Wi-Fi adını yazıp profile bas (veya boş bırakıp PAC kopyala), iOS 27.2 yeni v4 tünel kurallarını alsın.")
+                    .font(.caption)
+                    .foregroundColor(Color(white: 0.7))
 
-                Button {
-                    vm.installDnsOnlyProfile()
-                } label: {
-                    Label("Sadece DNS Profili", systemImage: "network.badge.shield.half.filled")
-                        .font(.caption2.bold())
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(bgInput)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                TextField("Ev Wi-Fi Adı (SSID - isteğe bağlı)", text: $vm.wifiSsid)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(10)
+                    .background(bgInput)
+                    .cornerRadius(8)
+                    .foregroundColor(.white)
+                    .font(.subheadline)
+
+                SecureField("Wi-Fi Şifresi (boşsa açık ağ)", text: $vm.wifiPassword)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(10)
+                    .background(bgInput)
+                    .cornerRadius(8)
+                    .foregroundColor(.white)
+                    .font(.subheadline)
+
+                HStack(spacing: 8) {
+                    Button {
+                        vm.installOwnXWireProfile()
+                    } label: {
+                        Label("Tek Tıkla Profili Kur", systemImage: "arrow.down.doc.fill")
+                            .font(.caption.bold())
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(neonGreen)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    Button {
+                        vm.copyPacUrl()
+                    } label: {
+                        Label("PAC Kopyala", systemImage: "doc.on.doc")
+                            .font(.caption.bold())
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 40)
+                            .background(bgInput)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
                 }
             }
         }
         .padding(14)
         .background(bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke((vm.isSystemProfileVerified ? neonGreen : cyberCyan).opacity(0.3), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    private func gameBoosterRow(
+    private var activeBoostGaugeCard: some View {
+        let gameId = vm.activeBoostedGame ?? "roblox"
+        let gameTitle: String = {
+            switch gameId {
+            case "discord": return "Discord Boosted"
+            case "all": return "Tüm İnternet Turbo"
+            default: return "Roblox Boosted"
+            }
+        }()
+        let activePing: Int? = (gameId == "discord") ? vm.discordPingMs : vm.robloxPingMs
+        let progress = vm.isRunning ? (vm.isBoostingAnim ? vm.boostProgress : 1.0) : 0.0
+
+        return VStack(spacing: 14) {
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .stroke(bgInput, lineWidth: 9)
+                        .frame(width: 94, height: 94)
+
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(
+                            AngularGradient(
+                                colors: [cyberCyan, neonGreen, cyberCyan],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 9, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 94, height: 94)
+                        .animation(.easeOut(duration: 0.35), value: progress)
+
+                    VStack(spacing: 1) {
+                        if vm.isBoostingAnim {
+                            Text("\(Int(progress * 100))%")
+                                .font(.headline.bold())
+                                .foregroundColor(neonGreen)
+                        } else if let ms = activePing {
+                            Text("\(ms)")
+                                .font(.title2.bold())
+                                .foregroundColor(neonGreen)
+                            Text("ms")
+                                .font(.caption2.bold())
+                                .foregroundColor(Color(white: 0.7))
+                        } else {
+                            Image(systemName: "bolt.fill")
+                                .font(.title2)
+                                .foregroundColor(vm.isRunning ? neonGreen : warnOrange)
+                            Text(vm.isRunning ? "HAZIR" : "KAPALI")
+                                .font(.caption2.bold())
+                                .foregroundColor(.white)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(gameTitle)
+                        .font(.headline.bold())
+                        .foregroundColor(.white)
+
+                    Text("iPhone ──⚡ 1.1.1.1 DoH ──▶ Sunucu")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(cyberCyan)
+
+                    HStack(spacing: 10) {
+                        Label("%0 Kayıp", systemImage: "checkmark.circle.fill")
+                            .font(.caption2.bold())
+                            .foregroundColor(neonGreen)
+                        Label("\(vm.splitPackets) SNI", systemImage: "scissors")
+                            .font(.caption2.bold())
+                            .foregroundColor(Color(white: 0.75))
+                    }
+                }
+                Spacer()
+            }
+
+            if gameId == "roblox" || gameId == "discord" {
+                Button {
+                    if !vm.isRunning {
+                        vm.boostGame(gameId)
+                    } else {
+                        vm.launchGame(
+                            gameId == "discord" ? "discord://" : "roblox://",
+                            fallbackWeb: gameId == "discord" ? "https://discord.com/app" : "https://www.roblox.com"
+                        )
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "play.fill")
+                        Text(gameId == "discord" ? "Discord'u Başlat" : "Roblox'u Başlat")
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        LinearGradient(
+                            colors: [neonGreen, cyberCyan],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }
+        .padding(16)
+        .background(bgCard)
+        .overlay(
+            RoundedRectangle(cornerRadius: 18)
+                .stroke(neonGreen.opacity(0.28), lineWidth: 1.2)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func gearUpGameRow(
+        id: String,
         icon: String,
-        color: Color,
+        accent: Color,
         title: String,
         subtitle: String,
         pingMs: Int?,
-        action: @escaping () -> Void
+        launchScheme: String,
+        fallbackWeb: String
     ) -> some View {
-        HStack(spacing: 12) {
+        let isBoosted = (vm.activeBoostedGame == id) || (id == "all" && vm.turboAllTraffic)
+
+        return HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title3)
                 .foregroundColor(.white)
-                .frame(width: 40, height: 40)
-                .background(color.opacity(0.28))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .frame(width: 42, height: 42)
+                .background(accent.opacity(0.22))
+                .clipShape(RoundedRectangle(cornerRadius: 11))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -362,8 +424,8 @@ struct ContentView: View {
                             .font(.caption2.bold())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(activeGreen.opacity(0.2))
-                            .foregroundColor(activeGreen)
+                            .background(neonGreen.opacity(0.18))
+                            .foregroundColor(neonGreen)
                             .clipShape(Capsule())
                     }
                 }
@@ -374,13 +436,22 @@ struct ContentView: View {
 
             Spacer()
 
-            Button(action: action) {
-                Text("Aç")
+            Button {
+                vm.boostGame(id)
+                if !launchScheme.isEmpty && isBoosted {
+                    vm.launchGame(launchScheme, fallbackWeb: fallbackWeb)
+                }
+            } label: {
+                Text(isBoosted ? "BOOSTED" : "BOOST")
                     .font(.caption.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(isBoosted ? .black : .white)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(color)
+                    .padding(.vertical, 8)
+                    .background(isBoosted ? neonGreen : bgInput)
+                    .overlay(
+                        Capsule()
+                            .stroke(isBoosted ? Color.clear : accent.opacity(0.6), lineWidth: 1)
+                    )
                     .clipShape(Capsule())
             }
         }
@@ -399,7 +470,7 @@ struct ContentView: View {
                         Text("4 Aşamalı Erişim & Profil Testi")
                             .font(.subheadline.bold())
                             .foregroundColor(.white)
-                        Text("Hem XWire motorunu hem iPhone sistem profilini ölçer.")
+                        Text("Hem XWire motorunu hem iPhone sistem profilini paralel ölçer.")
                             .font(.caption2)
                             .foregroundColor(Color(white: 0.65))
                     }
@@ -409,10 +480,10 @@ struct ContentView: View {
                     } label: {
                         Text(vm.isTesting ? "Test..." : "Test Et")
                             .font(.caption.bold())
-                            .foregroundColor(.white)
+                            .foregroundColor(.black)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
-                            .background(gearBlue)
+                            .background(neonGreen)
                             .clipShape(Capsule())
                     }
                     .disabled(vm.isTesting)
@@ -426,14 +497,14 @@ struct ContentView: View {
                     ForEach(vm.testResults) { item in
                         HStack {
                             Image(systemName: item.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundColor(item.ok ? activeGreen : .red)
+                                .foregroundColor(item.ok ? neonGreen : .red)
                             Text(item.name)
                                 .font(.caption.bold())
                                 .foregroundColor(.white)
                             Spacer()
                             Text(item.detail)
                                 .font(.caption)
-                                .foregroundColor(item.ok ? activeGreen : .red)
+                                .foregroundColor(item.ok ? neonGreen : .red)
                         }
                         .padding(10)
                         .background(bgInput.opacity(0.6))
@@ -480,7 +551,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Tab 3: Gelişmiş & Log
+    // MARK: - Tab 3: Ayarlar & Log
 
     private var advancedTab: some View {
         VStack(spacing: 14) {
@@ -511,7 +582,7 @@ struct ContentView: View {
                             .foregroundColor(Color(white: 0.6))
                     }
                 }
-                .tint(gearBlue)
+                .tint(neonGreen)
 
                 HStack {
                     Text("Tünel Adresi (PAC)")
@@ -520,7 +591,7 @@ struct ContentView: View {
                     Spacer()
                     Text(vm.pacUrlString)
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.blue)
+                        .foregroundColor(cyberCyan)
                 }
 
                 HStack(spacing: 10) {

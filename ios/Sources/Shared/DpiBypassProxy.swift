@@ -175,7 +175,7 @@ final class DpiBypassProxy {
         var bufSize: Int32 = 262_144
         Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufSize, socklen_t(MemoryLayout<Int32>.size))
         Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufSize, socklen_t(MemoryLayout<Int32>.size))
-        var rcvTimeout = timeval(tv_sec: 90, tv_usec: 0)
+        var rcvTimeout = timeval(tv_sec: 300, tv_usec: 0)
         Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, socklen_t(MemoryLayout<timeval>.size))
     }
 
@@ -452,12 +452,43 @@ final class DpiBypassProxy {
         doneSem.wait()
     }
 
+    private func readCompleteFirstTlsRecord(from srcFd: Int32, seed: [UInt8]) -> [UInt8] {
+        var buf = seed
+        guard buf.count >= 2, buf[0] == 0x16, buf[1] == 0x03 else {
+            return buf
+        }
+
+        var tmp = [UInt8](repeating: 0, count: 4096)
+        while buf.count < 5 && isRunning() {
+            let n = tmp.withUnsafeMutableBytes { ptr in
+                Darwin.recv(srcFd, ptr.baseAddress, ptr.count, 0)
+            }
+            if n <= 0 { return buf }
+            buf.append(contentsOf: tmp[0..<n])
+        }
+
+        let recLen = (Int(buf[3]) << 8) | Int(buf[4])
+        guard recLen > 0, recLen <= 16384 else {
+            return buf
+        }
+        let expectedTotal = 5 + recLen
+        while buf.count < expectedTotal && isRunning() {
+            let n = tmp.withUnsafeMutableBytes { ptr in
+                Darwin.recv(srcFd, ptr.baseAddress, ptr.count, 0)
+            }
+            if n <= 0 { break }
+            buf.append(contentsOf: tmp[0..<n])
+        }
+        return buf
+    }
+
     private func pipeWithDpiSplit(from srcFd: Int32, to dstFd: Int32, initialBytes: [UInt8]?) {
         var firstPacket = true
 
         if let initial = initialBytes, !initial.isEmpty {
             firstPacket = false
-            if !sendWithSplit(initial, to: dstFd) {
+            let fullInitial = readCompleteFirstTlsRecord(from: srcFd, seed: initial)
+            if !sendWithSplit(fullInitial, to: dstFd) {
                 return
             }
         }
@@ -472,7 +503,8 @@ final class DpiBypassProxy {
             let slice = Array(buffer[0..<n])
             if firstPacket {
                 firstPacket = false
-                if !sendWithSplit(slice, to: dstFd) { break }
+                let fullFirst = readCompleteFirstTlsRecord(from: srcFd, seed: slice)
+                if !sendWithSplit(fullFirst, to: dstFd) { break }
             } else {
                 if !sendAll(fd: dstFd, bytes: slice) { break }
             }
@@ -493,11 +525,20 @@ final class DpiBypassProxy {
                 let trailing = (5 + recordLen < count) ? Array(bytes[(5 + recordLen)..<count]) : []
 
                 if let sni = findTlsSniRange(payload), (sni.end - sni.start) >= 4 {
-                    let sniMid = sni.start + (sni.end - sni.start) / 2
-                    let rawCuts = [0, min(2, sni.start), min(sni.start + 2, sniMid), sniMid, recordLen]
+                    var rawCuts: [Int] = [0]
+                    if sni.start > 2 { rawCuts.append(2) }
+                    if sni.start > 0 { rawCuts.append(sni.start) }
+                    for idx in stride(from: sni.start + 2, to: sni.end, by: 3) {
+                        rawCuts.append(idx)
+                    }
+                    rawCuts.append(sni.end)
+                    rawCuts.append(recordLen)
+
                     var cuts: [Int] = []
                     for c in rawCuts {
-                        if cuts.last != c { cuts.append(c) }
+                        if c >= 0 && c <= recordLen && (cuts.last == nil || c > cuts.last!) {
+                            cuts.append(c)
+                        }
                     }
 
                     recordSplit()
@@ -514,7 +555,7 @@ final class DpiBypassProxy {
                             return false
                         }
                         if idx < cuts.count - 2 {
-                            usleep(400)
+                            usleep(250)
                         }
                     }
                     if !trailing.isEmpty {
