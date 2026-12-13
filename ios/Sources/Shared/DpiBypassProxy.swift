@@ -366,13 +366,20 @@ final class DpiBypassProxy {
     // MARK: - Upstream TCP Connection
 
     private func connectRemote(host: String, port: UInt16) -> Int32? {
+        let targetHost: String
+        if inet_addr(host) == INADDR_NONE && !host.contains(":") {
+            targetHost = DohResolver.shared.resolveIPv4Sync(host) ?? host
+        } else {
+            targetHost = host
+        }
+
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         hints.ai_socktype = SOCK_STREAM
         hints.ai_protocol = IPPROTO_TCP
 
         var resultPtr: UnsafeMutablePointer<addrinfo>?
-        let status = getaddrinfo(host, String(port), &hints, &resultPtr)
+        let status = getaddrinfo(targetHost, String(port), &hints, &resultPtr)
         guard status == 0, let firstInfo = resultPtr else {
             return nil
         }
@@ -457,9 +464,31 @@ final class DpiBypassProxy {
         if splitTlsRecord && count >= 6 && bytes[0] == 0x16 && bytes[1] == 0x03 {
             let recordLen = (Int(bytes[3]) << 8) | Int(bytes[4])
             if 5 + recordLen == count && recordLen > splitPos {
+                let payload = Array(bytes[5..<(5 + recordLen)])
+                if let sniMid = findTlsSniMidpoint(payload), sniMid > 2 && sniMid < recordLen - 1 {
+                    let cuts = [0, 2, sniMid, recordLen]
+                    recordSplit()
+                    for idx in 0..<(cuts.count - 1) {
+                        let start = cuts[idx]
+                        let end = cuts[idx + 1]
+                        let segLen = end - start
+                        let hdr: [UInt8] = [
+                            bytes[0], bytes[1], bytes[2],
+                            UInt8((segLen >> 8) & 0xFF), UInt8(segLen & 0xFF)
+                        ]
+                        guard sendAll(fd: dstFd, bytes: hdr + Array(payload[start..<end])) else {
+                            return false
+                        }
+                        if idx < cuts.count - 2 {
+                            usleep(1500)
+                        }
+                    }
+                    return true
+                }
+
                 let cut = min(max(1, splitPos), recordLen - 1)
-                let part1Payload = Array(bytes[5..<(5 + cut)])
-                let part2Payload = Array(bytes[(5 + cut)..<(5 + recordLen)])
+                let part1Payload = Array(payload[0..<cut])
+                let part2Payload = Array(payload[cut..<recordLen])
 
                 let header1: [UInt8] = [bytes[0], bytes[1], bytes[2], UInt8((cut >> 8) & 0xFF), UInt8(cut & 0xFF)]
                 let remLen = recordLen - cut
@@ -478,6 +507,42 @@ final class DpiBypassProxy {
         guard sendAll(fd: dstFd, bytes: Array(bytes[0..<cut])) else { return false }
         usleep(2000)
         return sendAll(fd: dstFd, bytes: Array(bytes[cut..<count]))
+    }
+
+    private func findTlsSniMidpoint(_ payload: [UInt8]) -> Int? {
+        // Handshake type 0x01 = ClientHello, header = 4 bytes, client_version(2) + random(32) = 38
+        guard payload.count > 44, payload[0] == 0x01 else { return nil }
+        var pos = 38
+        guard pos < payload.count else { return nil }
+        let sessionIdLen = Int(payload[pos])
+        pos += 1 + sessionIdLen
+        guard pos + 2 <= payload.count else { return nil }
+        let cipherSuitesLen = (Int(payload[pos]) << 8) | Int(payload[pos + 1])
+        pos += 2 + cipherSuitesLen
+        guard pos + 1 <= payload.count else { return nil }
+        let compMethodsLen = Int(payload[pos])
+        pos += 1 + compMethodsLen
+        guard pos + 2 <= payload.count else { return nil }
+        let extensionsLen = (Int(payload[pos]) << 8) | Int(payload[pos + 1])
+        pos += 2
+        let extensionsEnd = min(payload.count, pos + extensionsLen)
+
+        while pos + 4 <= extensionsEnd {
+            let extType = (Int(payload[pos]) << 8) | Int(payload[pos + 1])
+            let extLen = (Int(payload[pos + 2]) << 8) | Int(payload[pos + 3])
+            pos += 4
+            guard pos + extLen <= extensionsEnd else { break }
+            if extType == 0x0000, extLen >= 5 {
+                let sniNameLen = (Int(payload[pos + 3]) << 8) | Int(payload[pos + 4])
+                let nameStart = pos + 5
+                let nameEnd = min(pos + extLen, nameStart + sniNameLen)
+                if nameEnd - nameStart >= 2 {
+                    return nameStart + (nameEnd - nameStart) / 2
+                }
+            }
+            pos += extLen
+        }
+        return nil
     }
 
     private func pipeRaw(from srcFd: Int32, to dstFd: Int32) {
