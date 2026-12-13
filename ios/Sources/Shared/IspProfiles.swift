@@ -122,8 +122,15 @@ enum IspProfiles {
         "discord.gg",
         "discord.media",
         "discordapp.net",
+        "discord.new",
+        "discord.gift",
+        "dis.gd",
+        "discordstatus.com",
         "roblox.com",
-        "rbxcdn.com"
+        "rbxcdn.com",
+        "robloxlabs.com",
+        "rbx.com",
+        "simulprod.com"
     ]
 
     static func byId(_ id: String?) -> MobileIspPreset {

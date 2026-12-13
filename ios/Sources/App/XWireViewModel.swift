@@ -28,36 +28,35 @@ final class XWireViewModel: ObservableObject {
             refreshProfilePayloads()
         }
     }
-    @Published var splitOnly: Bool {
+    @Published var turboAllTraffic: Bool {
         didSet {
-            UserDefaults.standard.set(splitOnly, forKey: "xwire_split_only")
+            UserDefaults.standard.set(turboAllTraffic, forKey: "xwire_turbo_all")
             refreshProfilePayloads()
         }
     }
     @Published var keepAliveInBackground: Bool {
         didSet { UserDefaults.standard.set(keepAliveInBackground, forKey: "xwire_keep_alive") }
     }
-    @Published var tunnelMode: WarpTunnelMode {
-        didSet { UserDefaults.standard.set(tunnelMode.rawValue, forKey: "xwire_tunnel_mode") }
+    @Published var wifiSsid: String {
+        didSet {
+            UserDefaults.standard.set(wifiSsid, forKey: "xwire_wifi_ssid")
+            refreshProfilePayloads()
+        }
+    }
+    @Published var wifiPassword: String {
+        didSet {
+            UserDefaults.standard.set(wifiPassword, forKey: "xwire_wifi_pass")
+            refreshProfilePayloads()
+        }
     }
 
-    @Published var selectedEndpoint: String = "162.159.192.1:500"
-    @Published var endpointPingMs: Int?
-    @Published var isSystemVpnActive: Bool = false
-    @Published var activeVpnInterface: String = ""
-    @Published var activeVpnIp: String = ""
-    @Published var isPreparingWarp: Bool = false
-    @Published var shareFileItem: ShareFileItem?
-
-    @Published var warpTraceActive: Bool = false
-    @Published var warpColo: String = ""
-    @Published var discordPingMs: Int?
-    @Published var robloxPingMs: Int?
-
     @Published var isRunning: Bool = false
+    @Published var isSystemProfileVerified: Bool = false
     @Published var methodVariantIndex: Int = 0
     @Published var totalConnections: Int = 0
     @Published var splitPackets: Int = 0
+    @Published var discordPingMs: Int?
+    @Published var robloxPingMs: Int?
     @Published var logs: [String] = []
     @Published var testResults: [ConnectionTestResult] = []
     @Published var isTesting: Bool = false
@@ -74,6 +73,10 @@ final class XWireViewModel: ObservableObject {
         #endif
     }
 
+    var splitOnly: Bool {
+        !turboAllTraffic
+    }
+
     var selectedIsp: MobileIspPreset {
         IspProfiles.byId(selectedIspId)
     }
@@ -86,7 +89,7 @@ final class XWireViewModel: ObservableObject {
         let isp = selectedIsp
         switch methodVariantIndex % 3 {
         case 0:
-            return (isp.splitPos, isp.splitTlsRecord, "SNI Split + DoH 1.1.1.1")
+            return (isp.splitPos, isp.splitTlsRecord, "SNI 4-Parça Bölme + 1.1.1.1 DoH")
         case 1:
             return (isp.altSplitPos, isp.altSplitTlsRecord, "Alternatif 1 (split=\(isp.altSplitPos))")
         default:
@@ -98,6 +101,10 @@ final class XWireViewModel: ObservableObject {
         "http://127.0.0.1:\(profileServerPort)/proxy.pac"
     }
 
+    var xwireProfileUrlString: String {
+        "http://127.0.0.1:\(profileServerPort)/xwire.mobileconfig"
+    }
+
     var dnsProfileUrlString: String {
         "http://127.0.0.1:\(profileServerPort)/dns.mobileconfig"
     }
@@ -105,8 +112,6 @@ final class XWireViewModel: ObservableObject {
     private var proxy: DpiBypassProxy?
     private var profileServer: LocalProfileServer?
     private let keepAlive = BackgroundKeepAlive()
-    private var vpnPollTimer: Timer?
-    private var autoTestedOnceForVpn = false
 
     #if XWIRE_FULL_VPN
     private var vpnManager: NETunnelProviderManager?
@@ -115,129 +120,37 @@ final class XWireViewModel: ObservableObject {
     init() {
         self.selectedIspId = UserDefaults.standard.string(forKey: "xwire_isp_id") ?? "turktelekom"
         self.selectedDnsId = UserDefaults.standard.string(forKey: "xwire_dns_id") ?? "cloudflare"
-        if UserDefaults.standard.object(forKey: "xwire_split_only") != nil {
-            self.splitOnly = UserDefaults.standard.bool(forKey: "xwire_split_only")
+        if UserDefaults.standard.object(forKey: "xwire_turbo_all") != nil {
+            self.turboAllTraffic = UserDefaults.standard.bool(forKey: "xwire_turbo_all")
         } else {
-            self.splitOnly = true
+            self.turboAllTraffic = true
         }
         if UserDefaults.standard.object(forKey: "xwire_keep_alive") != nil {
             self.keepAliveInBackground = UserDefaults.standard.bool(forKey: "xwire_keep_alive")
         } else {
             self.keepAliveInBackground = true
         }
-        if let rawMode = UserDefaults.standard.string(forKey: "xwire_tunnel_mode"),
-           let parsed = WarpTunnelMode(rawValue: rawMode) {
-            self.tunnelMode = parsed
-        } else {
-            self.tunnelMode = .turboWarp
-        }
+        self.wifiSsid = UserDefaults.standard.string(forKey: "xwire_wifi_ssid") ?? ""
+        self.wifiPassword = UserDefaults.standard.string(forKey: "xwire_wifi_pass") ?? ""
 
-        appendLog("XWire iOS hazır (1.1.1.1 WARP + GearUP Engine).")
+        appendLog("XWire iOS hazır (Kendi Profil + 1.1.1.1 DoH + SNI Desync).")
         ensureProfileServerStarted()
-        startLocalEngineQuietly()
-        startVpnInterfaceMonitor()
 
         #if XWIRE_FULL_VPN
         refreshFullVpnState()
+        #else
+        startService()
         #endif
     }
 
-    deinit {
-        vpnPollTimer?.invalidate()
-    }
-
-    // MARK: - 1.1.1.1 WARP + GearUP Primary Action
+    // MARK: - Primary Toggle
 
     func connectOrBoost() {
-        if !isRunning {
-            startService()
-        }
-
-        #if XWIRE_FULL_VPN
         if isRunning {
             stopService()
         } else {
             startService()
-        }
-        return
-        #else
-        if isSystemVpnActive {
-            bannerNotice = "Sistem VPN aktif (\(activeVpnInterface)). Roblox ve Discord şu an 1.1.1.1 WARP üzerinden korunuyor."
             runConnectionTests()
-            return
-        }
-
-        exportAndOpenWarpTunnel()
-        #endif
-    }
-
-    func exportAndOpenWarpTunnel() {
-        guard !isPreparingWarp else { return }
-        isPreparingWarp = true
-        bannerNotice = nil
-        appendLog("1.1.1.1 WARP oyun tüneli hazırlanıyor (\(tunnelMode.title))...")
-
-        Task {
-            let best = await WarpVpnEngine.findFastestEndpoint()
-            self.selectedEndpoint = best.endpoint
-            self.endpointPingMs = best.pingMs
-            appendLog("En hızlı Cloudflare PoP seçildi: \(best.endpoint) (\(best.pingMs) ms)")
-
-            do {
-                let account = try await WarpVpnEngine.getOrRegisterAccount()
-                let built = WarpVpnEngine.buildWireGuardConf(
-                    account: account,
-                    endpoint: best.endpoint,
-                    mode: tunnelMode
-                )
-                let outUrl = FileManager.default.temporaryDirectory.appendingPathComponent(built.fileName)
-                try built.content.write(to: outUrl, atomically: true, encoding: .utf8)
-
-                self.isPreparingWarp = false
-                self.shareFileItem = ShareFileItem(url: outUrl)
-                self.bannerNotice = "Paylaşım menüsünden 'WireGuard' uygulamasını seçin ve anahtarı AÇIK yapın."
-                appendLog("Tünel hazır: \(built.fileName) -> WireGuard ile içe aktarın.")
-            } catch {
-                self.isPreparingWarp = false
-                self.bannerNotice = "WARP profili oluşturulamadı: \(error.localizedDescription)"
-                appendLog("WARP kayıt hatası: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    func regenerateWarpAccount() {
-        WarpVpnEngine.clearSavedAccount()
-        appendLog("Kayıtlı WARP anahtarı sıfırlandı. Yeni anahtar üretiliyor...")
-        exportAndOpenWarpTunnel()
-    }
-
-    func openWireGuardAppOrStore() {
-        if let wgUrl = URL(string: "wireguard://"), UIApplication.shared.canOpenURL(wgUrl) {
-            UIApplication.shared.open(wgUrl)
-            return
-        }
-        if let storeUrl = URL(string: "https://apps.apple.com/tr/app/wireguard/id1441195209") {
-            UIApplication.shared.open(storeUrl)
-        }
-    }
-
-    func launchGame(_ scheme: String, fallbackWeb: String) {
-        if let appUrl = URL(string: scheme), UIApplication.shared.canOpenURL(appUrl) {
-            UIApplication.shared.open(appUrl)
-            return
-        }
-        if let webUrl = URL(string: fallbackWeb) {
-            UIApplication.shared.open(webUrl)
-        }
-    }
-
-    // MARK: - Local Engine & FullVPN
-
-    func toggleConnection() {
-        if isRunning {
-            stopService()
-        } else {
-            startService()
         }
     }
 
@@ -260,7 +173,7 @@ final class XWireViewModel: ObservableObject {
         proxy = nil
         keepAlive.stop()
         isRunning = false
-        appendLog("Yerel DPI motoru durduruldu.")
+        appendLog("XWire motoru durduruldu.")
     }
 
     func tryNextMethod() {
@@ -275,17 +188,37 @@ final class XWireViewModel: ObservableObject {
         }
     }
 
-    func installDnsProfile() {
+    // MARK: - Native XWire iOS Profile (.mobileconfig)
+
+    func installOwnXWireProfile() {
+        if !isRunning {
+            startService()
+        }
         ensureProfileServerStarted()
-        guard let url = URL(string: dnsProfileUrlString) else { return }
-        appendLog("Şifreli DNS profili Safari'de açılıyor (\(selectedDns.name))...")
+        refreshProfilePayloads()
+
+        guard let url = URL(string: xwireProfileUrlString) else { return }
+        let hasWifi = !wifiSsid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        appendLog(hasWifi
+            ? "XWire Kendi Wi-Fi Tünel & DNS Profili açılıyor (SSID: \(wifiSsid))..."
+            : "XWire Şifreli DNS Profili açılıyor (\(selectedDns.name))...")
+
         UIApplication.shared.open(url)
-        bannerNotice = "Safari açıldı. 'İzin Ver' deyin, ardından Ayarlar > İndirilen Profil'den yükleyin."
+        bannerNotice = "Safari'de 'İzin Ver' deyin > Ayarlar > Profil İndirildi > Yükle adımıyla XWire'ın kendi profilini aktif edin."
+    }
+
+    func installDnsOnlyProfile() {
+        ensureProfileServerStarted()
+        refreshProfilePayloads()
+        guard let url = URL(string: dnsProfileUrlString) else { return }
+        appendLog("Sadece DNS profili açılıyor (\(selectedDns.name))...")
+        UIApplication.shared.open(url)
+        bannerNotice = "Safari'de 'İzin Ver' deyin > Ayarlar > İndirilen Profil'den yükleyin."
     }
 
     func copyPacUrl() {
         UIPasteboard.general.string = pacUrlString
-        bannerNotice = "Otomatik Proxy URL kopyalandı: \(pacUrlString)"
+        bannerNotice = "Tünel adresi kopyalandı: \(pacUrlString)"
         appendLog("PAC adresi panoya kopyalandı: \(pacUrlString)")
     }
 
@@ -295,42 +228,72 @@ final class XWireViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Live Ping & Connection Test
+    func launchGame(_ scheme: String, fallbackWeb: String) {
+        if let appUrl = URL(string: scheme), UIApplication.shared.canOpenURL(appUrl) {
+            UIApplication.shared.open(appUrl)
+            return
+        }
+        if let webUrl = URL(string: fallbackWeb) {
+            UIApplication.shared.open(webUrl)
+        }
+    }
+
+    // MARK: - Live Connection & System Profile Tests
 
     func runConnectionTests() {
         guard !isTesting else { return }
         isTesting = true
         testResults = []
-        appendLog("Bağlantı ve ping testi başlatılıyor...")
+        appendLog("4 aşamalı erişim testi başlatılıyor...")
 
-        if !isSystemVpnActive && !isRunning {
-            startLocalEngineQuietly()
+        if !isRunning && !isFullVpnBuild {
+            startService()
         }
-
-        let targets: [(String, String)] = [
-            ("1.1.1.1 WARP Trace", "https://1.1.1.1/cdn-cgi/trace"),
-            ("Discord API", "https://discord.com/api/v9/experiments"),
-            ("Roblox", "https://www.roblox.com/")
-        ]
 
         Task {
             var collected: [ConnectionTestResult] = []
-            for (label, urlStr) in targets {
-                let res = await probeUrl(name: label, urlString: urlStr)
-                collected.append(res)
-                if label.contains("Discord") && res.ok {
-                    self.discordPingMs = res.pingMs
-                } else if label.contains("Roblox") && res.ok {
-                    self.robloxPingMs = res.pingMs
-                }
-                appendLog("Test [\(label)]: \(res.ok ? "OK" : "HATA") - \(res.detail)")
-            }
+
+            let engineDiscord = await probeUrl(
+                name: "XWire DPI Motoru (Discord)",
+                urlString: "https://discord.com/api/v9/experiments",
+                viaLocalProxy: !isFullVpnBuild
+            )
+            collected.append(engineDiscord)
+            if engineDiscord.ok { self.discordPingMs = engineDiscord.pingMs }
+            appendLog("Test [\(engineDiscord.name)]: \(engineDiscord.ok ? "OK" : "HATA") - \(engineDiscord.detail)")
+
+            let engineRoblox = await probeUrl(
+                name: "XWire DPI Motoru (Roblox)",
+                urlString: "https://www.roblox.com/",
+                viaLocalProxy: !isFullVpnBuild
+            )
+            collected.append(engineRoblox)
+            if engineRoblox.ok { self.robloxPingMs = engineRoblox.pingMs }
+            appendLog("Test [\(engineRoblox.name)]: \(engineRoblox.ok ? "OK" : "HATA") - \(engineRoblox.detail)")
+
+            let sysDiscord = await probeUrl(
+                name: "iPhone Sistem Profili (Discord App)",
+                urlString: "https://discord.com/api/v9/experiments",
+                viaLocalProxy: false
+            )
+            collected.append(sysDiscord)
+            appendLog("Test [\(sysDiscord.name)]: \(sysDiscord.ok ? "OK" : "HATA") - \(sysDiscord.detail)")
+
+            let sysRoblox = await probeUrl(
+                name: "iPhone Sistem Profili (Roblox App)",
+                urlString: "https://www.roblox.com/",
+                viaLocalProxy: false
+            )
+            collected.append(sysRoblox)
+            appendLog("Test [\(sysRoblox.name)]: \(sysRoblox.ok ? "OK" : "HATA") - \(sysRoblox.detail)")
+
+            self.isSystemProfileVerified = (sysDiscord.ok && sysRoblox.ok)
             self.testResults = collected
             self.isTesting = false
         }
     }
 
-    private func probeUrl(name: String, urlString: String) async -> ConnectionTestResult {
+    private func probeUrl(name: String, urlString: String, viaLocalProxy: Bool) async -> ConnectionTestResult {
         guard let url = URL(string: urlString) else {
             return ConnectionTestResult(name: name, ok: false, detail: "Geçersiz URL", pingMs: nil)
         }
@@ -339,13 +302,10 @@ final class XWireViewModel: ObservableObject {
         cfg.timeoutIntervalForRequest = 8
         cfg.timeoutIntervalForResource = 8
 
-        // When system VPN (utun) is NOT active yet, route the in-app probe through
-        // our local DoH + 3-way SNI-splitting proxy using iOS 17+ ProxyConfiguration.
-        if !isSystemVpnActive && isRunning && !isFullVpnBuild {
+        if viaLocalProxy && isRunning {
             if #available(iOS 17.0, *), let nwPort = NWEndpoint.Port(rawValue: proxyPort) {
                 let ep = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-                let proxyCfg = ProxyConfiguration(httpCONNECTProxy: ep)
-                cfg.proxyConfigurations = [proxyCfg]
+                cfg.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: ep)]
             } else {
                 cfg.connectionProxyDictionary = [
                     "HTTPEnable": 1,
@@ -365,65 +325,17 @@ final class XWireViewModel: ObservableObject {
 
         let start = Date()
         do {
-            let (data, response) = try await session.data(for: req)
+            let (_, response) = try await session.data(for: req)
             let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let ok = (200..<500).contains(code)
-
-            if urlString.contains("/cdn-cgi/trace"), let text = String(data: data, encoding: .utf8) {
-                var warpStatus = "warp=off"
-                var coloCode = ""
-                for line in text.components(separatedBy: "\n") {
-                    if line.hasPrefix("warp=") { warpStatus = line }
-                    if line.hasPrefix("colo=") { coloCode = String(line.dropFirst(5)) }
-                }
-                self.warpTraceActive = (warpStatus == "warp=on" || warpStatus == "warp=plus")
-                self.warpColo = coloCode
-                let tag = self.warpTraceActive ? "WARP AKTİF (\(coloCode))" : "Standart (\(coloCode))"
-                return ConnectionTestResult(name: name, ok: ok, detail: "\(tag) · \(ms) ms", pingMs: ms)
-            }
-
             return ConnectionTestResult(name: name, ok: ok, detail: "Erişim Açık · \(ms) ms", pingMs: ms)
         } catch {
             return ConnectionTestResult(name: name, ok: false, detail: error.localizedDescription, pingMs: nil)
         }
     }
 
-    // MARK: - Private Helpers
-
-    private func startVpnInterfaceMonitor() {
-        updateVpnInterfaceState()
-        vpnPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.updateVpnInterfaceState()
-            }
-        }
-    }
-
-    private func updateVpnInterfaceState() {
-        let state = WarpVpnEngine.detectActiveSystemVpn()
-        let changed = (state.active != isSystemVpnActive)
-        isSystemVpnActive = state.active
-        activeVpnInterface = state.interfaceName
-        activeVpnIp = state.ip
-
-        if state.active && changed {
-            appendLog("Sistem VPN algılandı: \(state.interfaceName) (\(state.ip))")
-            if !autoTestedOnceForVpn {
-                autoTestedOnceForVpn = true
-                runConnectionTests()
-            }
-        } else if !state.active {
-            autoTestedOnceForVpn = false
-        }
-    }
-
-    private func startLocalEngineQuietly() {
-        let cfg = activeSplitConfig
-        #if !XWIRE_FULL_VPN
-        startLocalProxy(splitPos: cfg.pos, splitTlsRecord: cfg.tlsRecord)
-        #endif
-    }
+    // MARK: - Local Engine & FullVPN
 
     private func startLocalProxy(splitPos: Int, splitTlsRecord: Bool) {
         proxy?.stop()
@@ -446,10 +358,13 @@ final class XWireViewModel: ObservableObject {
             proxy = newProxy
             isRunning = true
             if keepAliveInBackground {
-                _ = keepAlive.start()
+                let kept = keepAlive.start()
+                appendLog(kept ? "Arka plan koruma aktif." : "Arka plan ses oturumu başlatılamadı.")
             }
+            appendLog("XWire DPI + DoH aktif: \(selectedIsp.name)")
         } else {
             isRunning = false
+            bannerNotice = "Yerel motor (127.0.0.1:\(proxyPort)) başlatılamadı."
         }
     }
 
@@ -530,6 +445,7 @@ final class XWireViewModel: ObservableObject {
         if profileServer == nil {
             let server = LocalProfileServer(
                 port: profileServerPort,
+                combinedProfileXml: buildCombinedXml(),
                 dnsXml: MobileConfigGenerator.buildDnsProfileXml(
                     provider: selectedDns,
                     splitOnly: splitOnly
@@ -541,13 +457,14 @@ final class XWireViewModel: ObservableObject {
             )
             if server.start() {
                 profileServer = server
-                refreshProfilePayloads()
+                appendLog("Profil sunucusu aktif: 127.0.0.1:\(profileServerPort)")
             }
         }
     }
 
     private func refreshProfilePayloads() {
         profileServer?.updatePayloads(
+            combinedProfileXml: buildCombinedXml(),
             dnsXml: MobileConfigGenerator.buildDnsProfileXml(
                 provider: selectedDns,
                 splitOnly: splitOnly
@@ -556,6 +473,16 @@ final class XWireViewModel: ObservableObject {
                 proxyPort: proxyPort,
                 splitOnly: splitOnly
             )
+        )
+    }
+
+    private func buildCombinedXml() -> String {
+        MobileConfigGenerator.buildCombinedXWireProfileXml(
+            provider: selectedDns,
+            splitOnly: splitOnly,
+            wifiSsid: wifiSsid,
+            wifiPassword: wifiPassword,
+            pacUrl: pacUrlString
         )
     }
 

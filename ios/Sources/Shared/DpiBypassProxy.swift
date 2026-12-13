@@ -463,15 +463,24 @@ final class DpiBypassProxy {
         // TLS Handshake record: 0x16 0x03 0x01..0x04 <len_hi> <len_lo>
         if splitTlsRecord && count >= 6 && bytes[0] == 0x16 && bytes[1] == 0x03 {
             let recordLen = (Int(bytes[3]) << 8) | Int(bytes[4])
-            if 5 + recordLen == count && recordLen > splitPos {
+            if recordLen > 0 && 5 + recordLen <= count && recordLen > splitPos {
                 let payload = Array(bytes[5..<(5 + recordLen)])
-                if let sniMid = findTlsSniMidpoint(payload), sniMid > 2 && sniMid < recordLen - 1 {
-                    let cuts = [0, 2, sniMid, recordLen]
+                let trailing = (5 + recordLen < count) ? Array(bytes[(5 + recordLen)..<count]) : []
+
+                if let sni = findTlsSniRange(payload), (sni.end - sni.start) >= 4 {
+                    let sniMid = sni.start + (sni.end - sni.start) / 2
+                    let rawCuts = [0, min(2, sni.start), min(sni.start + 2, sniMid), sniMid, recordLen]
+                    var cuts: [Int] = []
+                    for c in rawCuts {
+                        if cuts.last != c { cuts.append(c) }
+                    }
+
                     recordSplit()
                     for idx in 0..<(cuts.count - 1) {
                         let start = cuts[idx]
                         let end = cuts[idx + 1]
                         let segLen = end - start
+                        guard segLen > 0 else { continue }
                         let hdr: [UInt8] = [
                             bytes[0], bytes[1], bytes[2],
                             UInt8((segLen >> 8) & 0xFF), UInt8(segLen & 0xFF)
@@ -482,6 +491,9 @@ final class DpiBypassProxy {
                         if idx < cuts.count - 2 {
                             usleep(1500)
                         }
+                    }
+                    if !trailing.isEmpty {
+                        return sendAll(fd: dstFd, bytes: trailing)
                     }
                     return true
                 }
@@ -497,7 +509,11 @@ final class DpiBypassProxy {
                 recordSplit()
                 guard sendAll(fd: dstFd, bytes: header1 + part1Payload) else { return false }
                 usleep(2000)
-                return sendAll(fd: dstFd, bytes: header2 + part2Payload)
+                guard sendAll(fd: dstFd, bytes: header2 + part2Payload) else { return false }
+                if !trailing.isEmpty {
+                    return sendAll(fd: dstFd, bytes: trailing)
+                }
+                return true
             }
         }
 
@@ -509,7 +525,7 @@ final class DpiBypassProxy {
         return sendAll(fd: dstFd, bytes: Array(bytes[cut..<count]))
     }
 
-    private func findTlsSniMidpoint(_ payload: [UInt8]) -> Int? {
+    private func findTlsSniRange(_ payload: [UInt8]) -> (start: Int, end: Int)? {
         // Handshake type 0x01 = ClientHello, header = 4 bytes, client_version(2) + random(32) = 38
         guard payload.count > 44, payload[0] == 0x01 else { return nil }
         var pos = 38
@@ -536,8 +552,8 @@ final class DpiBypassProxy {
                 let sniNameLen = (Int(payload[pos + 3]) << 8) | Int(payload[pos + 4])
                 let nameStart = pos + 5
                 let nameEnd = min(pos + extLen, nameStart + sniNameLen)
-                if nameEnd - nameStart >= 2 {
-                    return nameStart + (nameEnd - nameStart) / 2
+                if nameEnd - nameStart >= 4 {
+                    return (nameStart, nameEnd)
                 }
             }
             pos += extLen

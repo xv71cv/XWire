@@ -22,7 +22,7 @@ struct ContentView: View {
                     .padding(.bottom, 10)
 
                 Picker("Sekme", selection: $selectedTab) {
-                    Text("VPN & Boost").tag(0)
+                    Text("XWire Profil").tag(0)
                     Text("Test & Ping").tag(1)
                     Text("Gelişmiş").tag(2)
                 }
@@ -37,7 +37,7 @@ struct ContentView: View {
                         }
 
                         if selectedTab == 0 {
-                            vpnBoostTab
+                            mainBoostTab
                         } else if selectedTab == 1 {
                             testAndPingTab
                         } else {
@@ -50,9 +50,6 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(item: $vm.shareFileItem) { item in
-            ActivityShareSheet(url: item.url)
-        }
     }
 
     // MARK: - Header
@@ -70,7 +67,7 @@ struct ContentView: View {
                     .font(.title3.bold())
                     .foregroundColor(.white)
 
-                Text("1.1.1.1 WARP · GearUP Booster")
+                Text("1.1.1.1 DoH · GearUP SNI Tüneli")
                     .font(.caption)
                     .foregroundColor(Color(white: 0.6))
             }
@@ -79,15 +76,15 @@ struct ContentView: View {
 
             HStack(spacing: 6) {
                 Circle()
-                    .fill(vm.isSystemVpnActive ? activeGreen : warpOrange)
+                    .fill(vm.isRunning ? activeGreen : warpOrange)
                     .frame(width: 8, height: 8)
-                Text(vm.isSystemVpnActive ? "VPN AKTİF" : "HAZIR")
+                Text(vm.isRunning ? "AKTİF" : "PASİF")
                     .font(.caption2.bold())
-                    .foregroundColor(vm.isSystemVpnActive ? activeGreen : warpOrange)
+                    .foregroundColor(vm.isRunning ? activeGreen : warpOrange)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background((vm.isSystemVpnActive ? activeGreen : warpOrange).opacity(0.16))
+            .background((vm.isRunning ? activeGreen : warpOrange).opacity(0.16))
             .clipShape(Capsule())
         }
     }
@@ -117,41 +114,29 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    // MARK: - Tab 1: 1.1.1.1 + GearUP Booster
+    // MARK: - Tab 1: XWire Native Profile + Booster
 
-    private var vpnBoostTab: some View {
+    private var mainBoostTab: some View {
         VStack(spacing: 16) {
-            // Mode Switcher
             HStack(spacing: 10) {
-                ForEach(WarpTunnelMode.allCases) { mode in
-                    Button {
-                        vm.tunnelMode = mode
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 5) {
-                                Image(systemName: mode == .turboWarp ? "bolt.fill" : "gamecontroller.fill")
-                                    .font(.caption.bold())
-                                Text(mode == .turboWarp ? "1.1.1.1 Turbo" : "GearUP Split")
-                                    .font(.caption.bold())
-                            }
-                            Text(mode == .turboWarp ? "Tüm Oyun & Ses" : "Roblox & Discord")
-                                .font(.caption2)
-                                .foregroundColor(Color(white: 0.72))
-                        }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(vm.tunnelMode == mode ? gearBlue.opacity(0.32) : bgCard)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(vm.tunnelMode == mode ? gearBlue : Color.white.opacity(0.08), lineWidth: 1.2)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                }
+                modeCard(
+                    selected: vm.turboAllTraffic,
+                    icon: "bolt.fill",
+                    title: "1.1.1.1 Turbo",
+                    subtitle: "Tüm Trafik",
+                    action: { vm.turboAllTraffic = true }
+                )
+
+                modeCard(
+                    selected: !vm.turboAllTraffic,
+                    icon: "gamecontroller.fill",
+                    title: "GearUP Split",
+                    subtitle: "Roblox & Discord",
+                    action: { vm.turboAllTraffic = false }
+                )
             }
 
-            // Big Glowing Connect / Boost Orb
+            // Big Glowing Orb
             Button {
                 vm.connectOrBoost()
             } label: {
@@ -160,7 +145,7 @@ struct ContentView: View {
                         .fill(
                             RadialGradient(
                                 colors: [
-                                    (vm.isSystemVpnActive ? activeGreen : warpOrange).opacity(0.28),
+                                    (vm.isRunning ? activeGreen : warpOrange).opacity(0.28),
                                     bgCard
                                 ],
                                 center: .center,
@@ -168,12 +153,12 @@ struct ContentView: View {
                                 endRadius: 90
                             )
                         )
-                        .frame(width: 176, height: 176)
+                        .frame(width: 170, height: 170)
                         .overlay(
                             Circle()
                                 .stroke(
                                     LinearGradient(
-                                        colors: vm.isSystemVpnActive
+                                        colors: vm.isRunning
                                             ? [activeGreen, Color.teal]
                                             : [warpOrange, gearBlue],
                                         startPoint: .topLeading,
@@ -182,97 +167,34 @@ struct ContentView: View {
                                     lineWidth: 4
                                 )
                         )
-                        .shadow(color: (vm.isSystemVpnActive ? activeGreen : warpOrange).opacity(0.35), radius: 18)
+                        .shadow(color: (vm.isRunning ? activeGreen : warpOrange).opacity(0.35), radius: 18)
 
                     VStack(spacing: 6) {
-                        if vm.isPreparingWarp {
-                            ProgressView()
-                                .tint(.white)
-                                .scaleEffect(1.2)
-                            Text("HAZIRLANIYOR")
-                                .font(.caption.bold())
-                                .foregroundColor(.white)
-                        } else {
-                            Image(systemName: vm.isSystemVpnActive ? "checkmark.shield.fill" : "power")
-                                .font(.system(size: 36, weight: .bold))
-                                .foregroundColor(vm.isSystemVpnActive ? activeGreen : .white)
+                        Image(systemName: vm.isRunning ? "checkmark.shield.fill" : "power")
+                            .font(.system(size: 36, weight: .bold))
+                            .foregroundColor(vm.isRunning ? activeGreen : .white)
 
-                            Text(vm.isSystemVpnActive ? "BAĞLANDI" : "BAĞLAN / BOOST")
-                                .font(.subheadline.bold())
-                                .foregroundColor(.white)
+                        Text(vm.isRunning ? "MOTOR AKTİF" : "BAŞLAT")
+                            .font(.subheadline.bold())
+                            .foregroundColor(.white)
 
-                            if let ms = vm.endpointPingMs {
-                                Text("\(ms) ms · \(vm.selectedEndpoint)")
-                                    .font(.caption2)
-                                    .foregroundColor(Color(white: 0.72))
-                            } else {
-                                Text("1.1.1.1 WARP · Port 500")
-                                    .font(.caption2)
-                                    .foregroundColor(Color(white: 0.72))
-                            }
-                        }
+                        Text(vm.isRunning
+                             ? "Paket: \(vm.splitPackets) · Bağlantı: \(vm.totalConnections)"
+                             : "Dokun ve Başlat")
+                            .font(.caption2)
+                            .foregroundColor(Color(white: 0.72))
                     }
                 }
             }
-            .padding(.vertical, 6)
-            .disabled(vm.isPreparingWarp)
+            .padding(.vertical, 4)
 
-            if vm.isSystemVpnActive {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield.fill")
-                        .foregroundColor(activeGreen)
-                    Text("VPN Tüneli Açık (\(vm.activeVpnInterface) · \(vm.activeVpnIp))")
-                        .font(.caption.bold())
-                        .foregroundColor(activeGreen)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(activeGreen.opacity(0.12))
-                .clipShape(Capsule())
-            } else if !vm.isFullVpnBuild {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("iPhone'da Gerçek VPN Açma (2 Adım)")
-                        .font(.subheadline.bold())
-                        .foregroundColor(.white)
-
-                    Text("Roblox (UDP) ve Discord'un sorunsuz açılması için Apple imzalı ücretsiz WireGuard sürücüsü üzerinden 1.1.1.1 WARP tüneli başlatılır.")
-                        .font(.caption)
-                        .foregroundColor(Color(white: 0.72))
-
-                    HStack(spacing: 10) {
-                        Button {
-                            vm.openWireGuardAppOrStore()
-                        } label: {
-                            Label("1) WireGuard'ı Aç / Kur", systemImage: "arrow.down.app.fill")
-                                .font(.caption.bold())
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 40)
-                                .background(bgInput)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-
-                        Button {
-                            vm.exportAndOpenWarpTunnel()
-                        } label: {
-                            Label("2) Tüneli Aktar", systemImage: "bolt.fill")
-                                .font(.caption.bold())
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 40)
-                                .background(gearBlue)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                    }
-                }
-                .padding(14)
-                .background(bgCard)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+            if !vm.isFullVpnBuild {
+                ownProfileInstallerCard
             }
 
             // GearUP Game Booster Cards
             VStack(alignment: .leading, spacing: 10) {
-                Text("GearUP Oyun & Ses Hızlandırıcı")
+                Text("GearUP Hızlı Başlat")
                     .font(.subheadline.bold())
                     .foregroundColor(.white)
 
@@ -280,7 +202,7 @@ struct ContentView: View {
                     icon: "gamecontroller.fill",
                     color: gearBlue,
                     title: "Roblox",
-                    subtitle: "UDP + TCP Oyun & Asset Tüneli",
+                    subtitle: "1.1.1.1 DoH + SNI Desync",
                     pingMs: vm.robloxPingMs,
                     action: { vm.launchGame("roblox://", fallbackWeb: "https://www.roblox.com") }
                 )
@@ -289,7 +211,7 @@ struct ContentView: View {
                     icon: "waveform.and.mic",
                     color: Color(red: 88/255, green: 101/255, blue: 242/255),
                     title: "Discord",
-                    subtitle: "Sesli Sohbet (RTC) + Mesajlaşma",
+                    subtitle: "1.1.1.1 DoH + SNI Desync",
                     pingMs: vm.discordPingMs,
                     action: { vm.launchGame("discord://", fallbackWeb: "https://discord.com/app") }
                 )
@@ -298,6 +220,120 @@ struct ContentView: View {
             .background(bgCard)
             .clipShape(RoundedRectangle(cornerRadius: 14))
         }
+    }
+
+    private func modeCard(
+        selected: Bool,
+        icon: String,
+        title: String,
+        subtitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .font(.caption.bold())
+                    Text(title)
+                        .font(.caption.bold())
+                }
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundColor(Color(white: 0.72))
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(selected ? gearBlue.opacity(0.32) : bgCard)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(selected ? gearBlue : Color.white.opacity(0.08), lineWidth: 1.2)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private var ownProfileInstallerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("XWire Kendi Profilini Kur (WireGuard Yok)")
+                    .font(.subheadline.bold())
+                    .foregroundColor(.white)
+                Spacer()
+                if vm.isSystemProfileVerified {
+                    Text("DOĞRULANDI")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(activeGreen.opacity(0.2))
+                        .foregroundColor(activeGreen)
+                        .clipShape(Capsule())
+                }
+            }
+
+            Text("Wi-Fi adını yazarsan tek tıkla kendi iOS profili hem Şifreli 1.1.1.1 DNS'i hem otomatik proxy tünelini kurar. (İstersen boş bırakıp sadece DNS + PAC da kullanabilirsin.)")
+                .font(.caption)
+                .foregroundColor(Color(white: 0.72))
+
+            TextField("Ev Wi-Fi Adı (SSID - isteğe bağlı)", text: $vm.wifiSsid)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(10)
+                .background(bgInput)
+                .cornerRadius(8)
+                .foregroundColor(.white)
+                .font(.subheadline)
+
+            SecureField("Wi-Fi Şifresi (boşsa açık ağ)", text: $vm.wifiPassword)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(10)
+                .background(bgInput)
+                .cornerRadius(8)
+                .foregroundColor(.white)
+                .font(.subheadline)
+
+            Button {
+                vm.installOwnXWireProfile()
+            } label: {
+                Label("Tek Tıkla XWire Kendi Profilini Kur (.mobileconfig)", systemImage: "shield.checkered")
+                    .font(.caption.bold())
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(gearBlue)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    vm.copyPacUrl()
+                } label: {
+                    Label("Tünel Adresini Kopyala", systemImage: "doc.on.doc")
+                        .font(.caption2.bold())
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background(bgInput)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                Button {
+                    vm.installDnsOnlyProfile()
+                } label: {
+                    Label("Sadece DNS Profili", systemImage: "network.badge.shield.half.filled")
+                        .font(.caption2.bold())
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background(bgInput)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+        .padding(14)
+        .background(bgCard)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func gameBoosterRow(
@@ -360,10 +396,10 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Canlı Erişim & Ping Testi")
+                        Text("4 Aşamalı Erişim & Profil Testi")
                             .font(.subheadline.bold())
                             .foregroundColor(.white)
-                        Text(vm.isSystemVpnActive ? "Test sistem VPN tüneli üzerinden yapılıyor" : "Test yerel DoH + SNI Bölme üzerinden yapılıyor")
+                        Text("Hem XWire motorunu hem iPhone sistem profilini ölçer.")
                             .font(.caption2)
                             .foregroundColor(Color(white: 0.65))
                     }
@@ -383,7 +419,7 @@ struct ContentView: View {
                 }
 
                 if vm.testResults.isEmpty {
-                    Text("1.1.1.1 WARP, Discord ve Roblox erişimini ölçmek için 'Test Et' butonuna bas.")
+                    Text("Discord ve Roblox erişimini ölçmek için 'Test Et' butonuna bas.")
                         .font(.caption)
                         .foregroundColor(Color(white: 0.65))
                 } else {
@@ -409,34 +445,33 @@ struct ContentView: View {
             .background(bgCard)
             .clipShape(RoundedRectangle(cornerRadius: 14))
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Anti-Blok Sunucu Portu (Türk Telekom / Superonline)")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("İnternet Sağlayıcı (İSS) Profili")
                     .font(.subheadline.bold())
                     .foregroundColor(.white)
 
-                ForEach(WarpVpnEngine.candidateEndpoints, id: \.label) { item in
-                    let ep = "\(item.host):\(item.port)"
-                    Button {
-                        vm.selectedEndpoint = ep
-                        vm.appendLog("Hedef sunucu seçildi: \(ep)")
-                    } label: {
-                        HStack {
-                            Image(systemName: vm.selectedEndpoint == ep ? "largecircle.fill.circle" : "circle")
-                                .foregroundColor(vm.selectedEndpoint == ep ? warpOrange : .gray)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.label)
-                                    .font(.caption.bold())
-                                    .foregroundColor(.white)
-                                Text(ep)
-                                    .font(.system(.caption2, design: .monospaced))
-                                    .foregroundColor(Color(white: 0.65))
-                            }
-                            Spacer()
-                        }
-                        .padding(8)
-                        .background(bgInput.opacity(vm.selectedEndpoint == ep ? 0.85 : 0.4))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                Picker("İSS", selection: $vm.selectedIspId) {
+                    ForEach(IspProfiles.all) { isp in
+                        Text("\(isp.name) (\(isp.note))").tag(isp.id)
                     }
+                }
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(bgInput)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                Button {
+                    vm.tryNextMethod()
+                } label: {
+                    Text("Çalışmadıysa Sonraki SNI Yöntemini Dene")
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(bgInput)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }
             .padding(14)
@@ -450,7 +485,7 @@ struct ContentView: View {
     private var advancedTab: some View {
         VStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("WARP & Şifreli DNS Ayarları")
+                Text("DNS & Arka Plan Ayarları")
                     .font(.subheadline.bold())
                     .foregroundColor(.white)
 
@@ -466,56 +501,48 @@ struct ContentView: View {
                 .background(bgInput)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                HStack(spacing: 10) {
-                    Button {
-                        vm.installDnsProfile()
-                    } label: {
-                        Text("DNS Profili Kur")
-                            .font(.caption.bold())
+                Toggle(isOn: $vm.keepAliveInBackground) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Arka Planda Çalışmayı Koru")
+                            .font(.subheadline)
                             .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 38)
-                            .background(gearBlue)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        Text("Roblox veya Discord'a geçtiğinde XWire'ın kapanmasını önler.")
+                            .font(.caption)
+                            .foregroundColor(Color(white: 0.6))
                     }
+                }
+                .tint(gearBlue)
 
-                    Button {
-                        vm.regenerateWarpAccount()
-                    } label: {
-                        Text("Yeni WARP Anahtarı")
-                            .font(.caption.bold())
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 38)
-                            .background(warpOrange.opacity(0.85))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
+                HStack {
+                    Text("Tünel Adresi (PAC)")
+                        .font(.caption)
+                        .foregroundColor(Color(white: 0.65))
+                    Spacer()
+                    Text(vm.pacUrlString)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundColor(.blue)
                 }
 
                 HStack(spacing: 10) {
-                    Button {
+                    Button("PAC Kopyala") {
                         vm.copyPacUrl()
-                    } label: {
-                        Text("PAC Proxy Kopyala")
-                            .font(.caption.bold())
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 36)
-                            .background(bgInput)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
+                    .font(.caption.bold())
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                    Button {
-                        vm.tryNextMethod()
-                    } label: {
-                        Text("SNI Yöntem Değiştir")
-                            .font(.caption.bold())
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 36)
-                            .background(bgInput)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Button("iOS Ayarlarını Aç") {
+                        vm.openSystemSettings()
                     }
+                    .font(.caption.bold())
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
             }
             .padding(14)

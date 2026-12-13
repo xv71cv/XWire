@@ -9,16 +9,19 @@ final class LocalProfileServer {
     private let stateLock = NSLock()
     private var running = false
     private var listenSocket: Int32 = -1
+    private var combinedProfileXml: String
     private var dnsXml: String
     private var pacJs: String
     private let acceptQueue = DispatchQueue(label: "com.xv71cv.xwire.profileserver", qos: .utility)
 
     init(
         port: UInt16 = 10809,
+        combinedProfileXml: String = "",
         dnsXml: String = "",
         pacJs: String = ""
     ) {
         self.port = port
+        self.combinedProfileXml = combinedProfileXml
         self.dnsXml = dnsXml
         self.pacJs = pacJs
     }
@@ -27,8 +30,9 @@ final class LocalProfileServer {
         stop()
     }
 
-    func updatePayloads(dnsXml: String, pacJs: String) {
+    func updatePayloads(combinedProfileXml: String, dnsXml: String, pacJs: String) {
         stateLock.lock()
+        self.combinedProfileXml = combinedProfileXml
         self.dnsXml = dnsXml
         self.pacJs = pacJs
         stateLock.unlock()
@@ -138,6 +142,7 @@ final class LocalProfileServer {
         let path = parts.count >= 2 ? String(parts[1]) : "/"
 
         stateLock.lock()
+        let currentCombinedXml = self.combinedProfileXml
         let currentDnsXml = self.dnsXml
         let currentPacJs = self.pacJs
         stateLock.unlock()
@@ -147,7 +152,12 @@ final class LocalProfileServer {
         let body: String
         let extraHeader: String
 
-        if path.hasPrefix("/dns.mobileconfig") {
+        if path.hasPrefix("/xwire.mobileconfig") {
+            status = "200 OK"
+            contentType = "application/x-apple-aspen-config; charset=utf-8"
+            extraHeader = "Content-Disposition: attachment; filename=\"XWire-Profil.mobileconfig\"\r\n"
+            body = currentCombinedXml
+        } else if path.hasPrefix("/dns.mobileconfig") {
             status = "200 OK"
             contentType = "application/x-apple-aspen-config; charset=utf-8"
             extraHeader = "Content-Disposition: attachment; filename=\"XWire-DNS.mobileconfig\"\r\n"
@@ -161,7 +171,7 @@ final class LocalProfileServer {
             status = "200 OK"
             contentType = "text/plain; charset=utf-8"
             extraHeader = ""
-            body = "XWire iOS Local Profile Server\n- /dns.mobileconfig\n- /proxy.pac\n"
+            body = "XWire iOS Local Profile Server\n- /xwire.mobileconfig\n- /dns.mobileconfig\n- /proxy.pac\n"
         }
 
         let bodyBytes = Array(body.utf8)

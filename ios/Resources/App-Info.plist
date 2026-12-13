@@ -24,7 +24,6 @@
 	<true/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
-		<string>wireguard</string>
 		<string>roblox</string>
 		<string>discord</string>
 	</array>
