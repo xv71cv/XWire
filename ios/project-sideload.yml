@@ -20,7 +20,6 @@ targets:
     sources:
       - path: Sources/Shared
       - path: Sources/App
-    resources:
       - path: Resources/Assets.xcassets
     settings:
       base:
