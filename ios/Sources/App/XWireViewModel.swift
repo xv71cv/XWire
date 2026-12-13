@@ -30,7 +30,7 @@ final class XWireViewModel: ObservableObject {
     }
     @Published var turboAllTraffic: Bool {
         didSet {
-            UserDefaults.standard.set(turboAllTraffic, forKey: "xwire_turbo_all")
+            UserDefaults.standard.set(turboAllTraffic, forKey: "xwire_turbo_all_v2")
             refreshProfilePayloads()
         }
     }
@@ -120,10 +120,10 @@ final class XWireViewModel: ObservableObject {
     init() {
         self.selectedIspId = UserDefaults.standard.string(forKey: "xwire_isp_id") ?? "turktelekom"
         self.selectedDnsId = UserDefaults.standard.string(forKey: "xwire_dns_id") ?? "cloudflare"
-        if UserDefaults.standard.object(forKey: "xwire_turbo_all") != nil {
-            self.turboAllTraffic = UserDefaults.standard.bool(forKey: "xwire_turbo_all")
+        if UserDefaults.standard.object(forKey: "xwire_turbo_all_v2") != nil {
+            self.turboAllTraffic = UserDefaults.standard.bool(forKey: "xwire_turbo_all_v2")
         } else {
-            self.turboAllTraffic = true
+            self.turboAllTraffic = false
         }
         if UserDefaults.standard.object(forKey: "xwire_keep_alive") != nil {
             self.keepAliveInBackground = UserDefaults.standard.bool(forKey: "xwire_keep_alive")
@@ -251,41 +251,34 @@ final class XWireViewModel: ObservableObject {
         }
 
         Task {
-            var collected: [ConnectionTestResult] = []
-
-            let engineDiscord = await probeUrl(
+            async let p1 = probeUrl(
                 name: "XWire DPI Motoru (Discord)",
                 urlString: "https://discord.com/api/v9/experiments",
                 viaLocalProxy: !isFullVpnBuild
             )
-            collected.append(engineDiscord)
-            if engineDiscord.ok { self.discordPingMs = engineDiscord.pingMs }
-            appendLog("Test [\(engineDiscord.name)]: \(engineDiscord.ok ? "OK" : "HATA") - \(engineDiscord.detail)")
-
-            let engineRoblox = await probeUrl(
+            async let p2 = probeUrl(
                 name: "XWire DPI Motoru (Roblox)",
                 urlString: "https://www.roblox.com/",
                 viaLocalProxy: !isFullVpnBuild
             )
-            collected.append(engineRoblox)
-            if engineRoblox.ok { self.robloxPingMs = engineRoblox.pingMs }
-            appendLog("Test [\(engineRoblox.name)]: \(engineRoblox.ok ? "OK" : "HATA") - \(engineRoblox.detail)")
-
-            let sysDiscord = await probeUrl(
+            async let p3 = probeUrl(
                 name: "iPhone Sistem Profili (Discord App)",
                 urlString: "https://discord.com/api/v9/experiments",
                 viaLocalProxy: false
             )
-            collected.append(sysDiscord)
-            appendLog("Test [\(sysDiscord.name)]: \(sysDiscord.ok ? "OK" : "HATA") - \(sysDiscord.detail)")
-
-            let sysRoblox = await probeUrl(
+            async let p4 = probeUrl(
                 name: "iPhone Sistem Profili (Roblox App)",
                 urlString: "https://www.roblox.com/",
                 viaLocalProxy: false
             )
-            collected.append(sysRoblox)
-            appendLog("Test [\(sysRoblox.name)]: \(sysRoblox.ok ? "OK" : "HATA") - \(sysRoblox.detail)")
+
+            let (engineDiscord, engineRoblox, sysDiscord, sysRoblox) = await (p1, p2, p3, p4)
+            let collected = [engineDiscord, engineRoblox, sysDiscord, sysRoblox]
+            if engineDiscord.ok { self.discordPingMs = engineDiscord.pingMs }
+            if engineRoblox.ok { self.robloxPingMs = engineRoblox.pingMs }
+            for res in collected {
+                appendLog("Test [\(res.name)]: \(res.ok ? "OK" : "HATA") - \(res.detail)")
+            }
 
             self.isSystemProfileVerified = (sysDiscord.ok && sysRoblox.ok)
             self.testResults = collected

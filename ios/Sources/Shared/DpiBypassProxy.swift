@@ -92,10 +92,18 @@ final class DpiBypassProxy {
         stateLock.unlock()
 
         onLog?("DPI Proxy dinlemede: 127.0.0.1:\(port) (splitPos=\(splitPos), tlsRecord=\(splitTlsRecord))")
-        acceptQueue.async { [weak self] in
+        DohResolver.shared.prewarmCommonHosts()
+        spawnSocketThread { [weak self] in
             self?.acceptLoop(listenFd: fd)
         }
         return true
+    }
+
+    private func spawnSocketThread(_ block: @escaping () -> Void) {
+        let t = Thread(block: block)
+        t.stackSize = 524_288
+        t.qualityOfService = .userInitiated
+        t.start()
     }
 
     func stop() {
@@ -154,7 +162,7 @@ final class DpiBypassProxy {
             }
 
             configureSocket(clientFd)
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            spawnSocketThread { [weak self] in
                 self?.handleClient(clientFd)
             }
         }
@@ -164,6 +172,11 @@ final class DpiBypassProxy {
         var yes: Int32 = 1
         Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         Darwin.setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var bufSize: Int32 = 262_144
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufSize, socklen_t(MemoryLayout<Int32>.size))
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufSize, socklen_t(MemoryLayout<Int32>.size))
+        var rcvTimeout = timeval(tv_sec: 90, tv_usec: 0)
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, socklen_t(MemoryLayout<timeval>.size))
     }
 
     private func handleClient(_ clientFd: Int32) {
@@ -365,12 +378,23 @@ final class DpiBypassProxy {
 
     // MARK: - Upstream TCP Connection
 
+    private static func needsDohResolution(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h.contains("discord") || h.contains("roblox") || h.contains("rbxcdn") ||
+               h == "dis.gd" || h.hasSuffix(".dis.gd") || h.contains("simulprod") ||
+               h == "rbx.com" || h.hasSuffix(".rbx.com")
+    }
+
     private func connectRemote(host: String, port: UInt16) -> Int32? {
-        let targetHost: String
-        if inet_addr(host) == INADDR_NONE && !host.contains(":") {
-            targetHost = DohResolver.shared.resolveIPv4Sync(host) ?? host
-        } else {
-            targetHost = host
+        let isIpLiteral = (inet_addr(host) != INADDR_NONE || host.contains(":"))
+        var targetHost = host
+
+        if !isIpLiteral {
+            if let cached = DohResolver.shared.cachedIPv4(host) {
+                targetHost = cached
+            } else if Self.needsDohResolution(host) {
+                targetHost = DohResolver.shared.resolveIPv4Sync(host, timeout: 1.5) ?? host
+            }
         }
 
         var hints = addrinfo()
@@ -379,7 +403,14 @@ final class DpiBypassProxy {
         hints.ai_protocol = IPPROTO_TCP
 
         var resultPtr: UnsafeMutablePointer<addrinfo>?
-        let status = getaddrinfo(targetHost, String(port), &hints, &resultPtr)
+        var status = getaddrinfo(targetHost, String(port), &hints, &resultPtr)
+
+        if status != 0 && !isIpLiteral && targetHost == host {
+            if let dohIp = DohResolver.shared.resolveIPv4Sync(host, timeout: 1.5) {
+                status = getaddrinfo(dohIp, String(port), &hints, &resultPtr)
+            }
+        }
+
         guard status == 0, let firstInfo = resultPtr else {
             return nil
         }
@@ -408,23 +439,17 @@ final class DpiBypassProxy {
     // MARK: - Bidirectional Relay + DPI Split
 
     private func relayBidirectional(clientFd: Int32, remoteFd: Int32, initialRemotePayload: [UInt8]?) {
-        let group = DispatchGroup()
+        let doneSem = DispatchSemaphore(value: 0)
 
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            defer { group.leave() }
+        spawnSocketThread { [weak self] in
             self?.pipeWithDpiSplit(from: clientFd, to: remoteFd, initialBytes: initialRemotePayload)
             Darwin.shutdown(remoteFd, SHUT_WR)
+            doneSem.signal()
         }
 
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            defer { group.leave() }
-            self?.pipeRaw(from: remoteFd, to: clientFd)
-            Darwin.shutdown(clientFd, SHUT_WR)
-        }
-
-        group.wait()
+        pipeRaw(from: remoteFd, to: clientFd)
+        Darwin.shutdown(clientFd, SHUT_WR)
+        doneSem.wait()
     }
 
     private func pipeWithDpiSplit(from srcFd: Int32, to dstFd: Int32, initialBytes: [UInt8]?) {
@@ -489,7 +514,7 @@ final class DpiBypassProxy {
                             return false
                         }
                         if idx < cuts.count - 2 {
-                            usleep(1500)
+                            usleep(400)
                         }
                     }
                     if !trailing.isEmpty {
@@ -508,7 +533,7 @@ final class DpiBypassProxy {
 
                 recordSplit()
                 guard sendAll(fd: dstFd, bytes: header1 + part1Payload) else { return false }
-                usleep(2000)
+                usleep(400)
                 guard sendAll(fd: dstFd, bytes: header2 + part2Payload) else { return false }
                 if !trailing.isEmpty {
                     return sendAll(fd: dstFd, bytes: trailing)
@@ -521,7 +546,7 @@ final class DpiBypassProxy {
         let cut = min(max(1, splitPos), count - 1)
         recordSplit()
         guard sendAll(fd: dstFd, bytes: Array(bytes[0..<cut])) else { return false }
-        usleep(2000)
+        usleep(400)
         return sendAll(fd: dstFd, bytes: Array(bytes[cut..<count]))
     }
 
@@ -562,7 +587,7 @@ final class DpiBypassProxy {
     }
 
     private func pipeRaw(from srcFd: Int32, to dstFd: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 16384)
+        var buffer = [UInt8](repeating: 0, count: 65536)
         while isRunning() {
             let n = buffer.withUnsafeMutableBytes { ptr in
                 Darwin.recv(srcFd, ptr.baseAddress, ptr.count, 0)

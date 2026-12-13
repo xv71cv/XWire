@@ -1,7 +1,7 @@
 import Foundation
 
 /// Resolves hostnames directly via Cloudflare DoH over literal IPv4 (`1.1.1.1` / `1.0.0.1`)
-/// so Turkish ISP DNS sinkholes cannot poison Discord or Roblox lookups.
+/// with system proxies disabled so it never loops back through the local PAC proxy.
 final class DohResolver {
     static let shared = DohResolver()
 
@@ -14,28 +14,57 @@ final class DohResolver {
     private var cache: [String: CacheEntry] = [:]
     private let session: URLSession
 
+    private static let prewarmHosts: [String] = [
+        "discord.com", "gateway.discord.gg", "cdn.discordapp.com", "media.discordapp.net",
+        "status.discord.com", "www.roblox.com", "apis.roblox.com", "auth.roblox.com",
+        "games.roblox.com", "thumbnails.roblox.com", "assetdelivery.roblox.com",
+        "users.roblox.com", "friends.roblox.com", "presence.roblox.com",
+        "economy.roblox.com", "inventory.roblox.com", "avatar.roblox.com",
+        "locale.roblox.com", "tr.rbxcdn.com", "c0.rbxcdn.com"
+    ]
+
     private init() {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.5
-        cfg.timeoutIntervalForResource = 4.0
+        cfg.timeoutIntervalForRequest = 2.0
+        cfg.timeoutIntervalForResource = 2.5
+        cfg.connectionProxyDictionary = [:]
+        if #available(iOS 17.0, *) {
+            cfg.proxyConfigurations = []
+        }
         self.session = URLSession(configuration: cfg)
+    }
+
+    func cachedIPv4(_ host: String) -> String? {
+        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = cache[normalized], hit.expiry > Date() {
+            return hit.ip
+        }
+        return nil
+    }
+
+    func prewarmCommonHosts() {
+        for host in Self.prewarmHosts {
+            Task.detached(priority: .utility) {
+                _ = await self.resolveIPv4(host)
+            }
+        }
     }
 
     func resolveIPv4(_ host: String) async -> String? {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return nil }
 
-        lock.lock()
-        if let hit = cache[normalized], hit.expiry > Date() {
-            lock.unlock()
-            return hit.ip
+        if let hit = cachedIPv4(normalized) {
+            return hit
         }
-        lock.unlock()
 
         for base in ["https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"] {
             if let ip = await queryDoh(baseUrl: base, host: normalized) {
                 lock.lock()
-                cache[normalized] = CacheEntry(ip: ip, expiry: Date().addingTimeInterval(180))
+                cache[normalized] = CacheEntry(ip: ip, expiry: Date().addingTimeInterval(1800))
                 lock.unlock()
                 return ip
             }
@@ -43,21 +72,18 @@ final class DohResolver {
         return nil
     }
 
-    func resolveIPv4Sync(_ host: String, timeout: TimeInterval = 3.0) -> String? {
+    func resolveIPv4Sync(_ host: String, timeout: TimeInterval = 1.5) -> String? {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return nil }
 
-        lock.lock()
-        if let hit = cache[normalized], hit.expiry > Date() {
-            lock.unlock()
-            return hit.ip
+        if let hit = cachedIPv4(normalized) {
+            return hit
         }
-        lock.unlock()
 
         let sem = DispatchSemaphore(value: 0)
         var resolved: String?
 
-        Task.detached {
+        Task.detached(priority: .userInitiated) {
             resolved = await self.resolveIPv4(normalized)
             sem.signal()
         }
