@@ -1,0 +1,84 @@
+name: Build XWire iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+
+      - name: Build XWire-iOS-Sideload.ipa (Free Apple ID / Sideloadly / AltStore)
+        working-directory: ios
+        run: |
+          xcodegen generate --spec project-sideload.yml
+          xcodebuild \
+            -project XWire.xcodeproj \
+            -scheme XWire \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-sideload \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+          rm -rf pkg-sideload
+          mkdir -p pkg-sideload/Payload
+          cp -R build-sideload/Build/Products/Release-iphoneos/XWire.app pkg-sideload/Payload/
+          codesign --force --sign - pkg-sideload/Payload/XWire.app
+          (cd pkg-sideload && zip -qr ../XWire-iOS-Sideload.ipa Payload)
+
+      - name: Build XWire-iOS-FullVPN.ipa (TrollStore / Paid Developer Cert)
+        working-directory: ios
+        run: |
+          rm -rf XWire.xcodeproj
+          xcodegen generate --spec project-fullvpn.yml
+          xcodebuild \
+            -project XWire.xcodeproj \
+            -scheme XWire \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-fullvpn \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+          rm -rf pkg-fullvpn
+          mkdir -p pkg-fullvpn/Payload
+          cp -R build-fullvpn/Build/Products/Release-iphoneos/XWire.app pkg-fullvpn/Payload/
+          codesign --force --sign - --entitlements Resources/Tunnel.entitlements pkg-fullvpn/Payload/XWire.app/PlugIns/XWireTunnel.appex
+          codesign --force --sign - --entitlements Resources/App-FullVPN.entitlements pkg-fullvpn/Payload/XWire.app
+          (cd pkg-fullvpn && zip -qr ../XWire-iOS-FullVPN.ipa Payload)
+
+      - name: Upload iOS IPA Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: XWire-iOS-IPA
+          path: |
+            ios/XWire-iOS-Sideload.ipa
+            ios/XWire-iOS-FullVPN.ipa
+
+      - name: Attach IPA files to v1.0.0 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.0 ios/XWire-iOS-Sideload.ipa ios/XWire-iOS-FullVPN.ipa --clobber || true
