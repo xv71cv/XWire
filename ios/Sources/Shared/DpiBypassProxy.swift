@@ -397,6 +397,35 @@ final class DpiBypassProxy {
             }
         }
 
+        var inAddr = in_addr()
+        if inet_pton(AF_INET, targetHost, &inAddr) == 1 {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+            if fd >= 0 {
+                configureSocket(fd)
+                var tv = timeval(tv_sec: 8, tv_usec: 0)
+                Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+                var addr = sockaddr_in()
+                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = port.bigEndian
+                addr.sin_addr = inAddr
+
+                let res = withUnsafePointer(to: &addr) { ptr -> Int32 in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                        Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+                if res == 0 {
+                    var zeroTv = timeval(tv_sec: 0, tv_usec: 0)
+                    Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &zeroTv, socklen_t(MemoryLayout<timeval>.size))
+                    return fd
+                }
+                Darwin.close(fd)
+            }
+            return nil
+        }
+
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         hints.ai_socktype = SOCK_STREAM
@@ -528,7 +557,7 @@ final class DpiBypassProxy {
                     var rawCuts: [Int] = [0]
                     if sni.start > 2 { rawCuts.append(2) }
                     if sni.start > 0 { rawCuts.append(sni.start) }
-                    for idx in stride(from: sni.start + 2, to: sni.end, by: 3) {
+                    for idx in stride(from: sni.start + 2, to: sni.end, by: 4) {
                         rawCuts.append(idx)
                     }
                     rawCuts.append(sni.end)
@@ -554,8 +583,8 @@ final class DpiBypassProxy {
                         guard sendAll(fd: dstFd, bytes: hdr + Array(payload[start..<end])) else {
                             return false
                         }
-                        if idx < cuts.count - 2 {
-                            usleep(250)
+                        if idx == 0 && cuts.count > 2 {
+                            usleep(80)
                         }
                     }
                     if !trailing.isEmpty {

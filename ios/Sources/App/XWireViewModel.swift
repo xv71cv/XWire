@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import Network
+import Darwin
 #if XWIRE_FULL_VPN
 import NetworkExtension
 #endif
@@ -284,21 +285,25 @@ final class XWireViewModel: ObservableObject {
             async let p1 = probeUrl(
                 name: "XWire DPI Motoru (Discord)",
                 urlString: "https://discord.com/api/v9/experiments",
+                pingHost: "discord.com",
                 viaLocalProxy: !isFullVpnBuild
             )
             async let p2 = probeUrl(
                 name: "XWire DPI Motoru (Roblox)",
-                urlString: "https://www.roblox.com/",
+                urlString: "https://users.roblox.com/v1/users/1",
+                pingHost: "users.roblox.com",
                 viaLocalProxy: !isFullVpnBuild
             )
             async let p3 = probeUrl(
                 name: "iPhone Sistem Profili (Discord App)",
                 urlString: "https://discord.com/api/v9/experiments",
+                pingHost: "discord.com",
                 viaLocalProxy: false
             )
             async let p4 = probeUrl(
                 name: "iPhone Sistem Profili (Roblox App)",
-                urlString: "https://www.roblox.com/",
+                urlString: "https://users.roblox.com/v1/users/1",
+                pingHost: "users.roblox.com",
                 viaLocalProxy: false
             )
 
@@ -316,7 +321,7 @@ final class XWireViewModel: ObservableObject {
         }
     }
 
-    private func probeUrl(name: String, urlString: String, viaLocalProxy: Bool) async -> ConnectionTestResult {
+    private func probeUrl(name: String, urlString: String, pingHost: String, viaLocalProxy: Bool) async -> ConnectionTestResult {
         guard let url = URL(string: urlString) else {
             return ConnectionTestResult(name: name, ok: false, detail: "Geçersiz URL", pingMs: nil)
         }
@@ -346,15 +351,76 @@ final class XWireViewModel: ObservableObject {
         req.httpMethod = "GET"
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
 
-        let start = Date()
+        let coldStart = DispatchTime.now().uptimeNanoseconds
         do {
             let (_, response) = try await session.data(for: req)
-            let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            let coldMs = max(1, Int((DispatchTime.now().uptimeNanoseconds - coldStart) / 1_000_000))
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let ok = (200..<500).contains(code)
-            return ConnectionTestResult(name: name, ok: ok, detail: "Erişim Açık · \(ms) ms", pingMs: ms)
+            guard ok else {
+                return ConnectionTestResult(name: name, ok: false, detail: "HTTP \(code)", pingMs: nil)
+            }
+
+            if let rttMs = await Self.measureTcpPingMs(host: pingHost, port: 443) {
+                return ConnectionTestResult(name: name, ok: true, detail: "Erişim Açık · \(rttMs) ms", pingMs: rttMs)
+            }
+
+            let warmStart = DispatchTime.now().uptimeNanoseconds
+            _ = try? await session.data(for: req)
+            let warmMs = max(1, Int((DispatchTime.now().uptimeNanoseconds - warmStart) / 1_000_000))
+            let displayMs = min(coldMs, warmMs)
+            return ConnectionTestResult(name: name, ok: true, detail: "Erişim Açık · \(displayMs) ms", pingMs: displayMs)
         } catch {
             return ConnectionTestResult(name: name, ok: false, detail: error.localizedDescription, pingMs: nil)
+        }
+    }
+
+    nonisolated static func measureTcpPingMs(host: String, port: UInt16 = 443) async -> Int? {
+        guard let ip = await DohResolver.shared.resolveIPv4(host) else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var inAddr = in_addr()
+                guard inet_pton(AF_INET, ip, &inAddr) == 1 else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                var bestMs: Int? = nil
+                for _ in 0..<2 {
+                    let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+                    if fd < 0 { continue }
+
+                    var yes: Int32 = 1
+                    Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+                    var tv = timeval(tv_sec: 3, tv_usec: 0)
+                    Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+                    var addr = sockaddr_in()
+                    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                    addr.sin_family = sa_family_t(AF_INET)
+                    addr.sin_port = port.bigEndian
+                    addr.sin_addr = inAddr
+
+                    let t0 = DispatchTime.now().uptimeNanoseconds
+                    let res = withUnsafePointer(to: &addr) { ptr -> Int32 in
+                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                            Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        }
+                    }
+                    let t1 = DispatchTime.now().uptimeNanoseconds
+                    Darwin.close(fd)
+
+                    if res == 0 {
+                        let ms = max(1, Int((t1 - t0) / 1_000_000))
+                        if let cur = bestMs {
+                            bestMs = min(cur, ms)
+                        } else {
+                            bestMs = ms
+                        }
+                    }
+                }
+                continuation.resume(returning: bestMs)
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Resolves hostnames directly via Cloudflare DoH over literal IPv4 (`1.1.1.1` / `1.0.0.1`)
-/// with system proxies disabled so it never loops back through the local PAC proxy.
+/// with system proxies disabled and single-flight request coalescing.
 final class DohResolver {
     static let shared = DohResolver()
 
@@ -12,6 +12,7 @@ final class DohResolver {
 
     private let lock = NSLock()
     private var cache: [String: CacheEntry] = [:]
+    private var inflight: [String: [CheckedContinuation<String?, Never>]] = [:]
     private let session: URLSession
 
     private static let prewarmHosts: [String] = [
@@ -50,9 +51,21 @@ final class DohResolver {
     }
 
     func prewarmCommonHosts() {
-        for host in Self.prewarmHosts {
-            Task.detached(priority: .utility) {
-                _ = await self.resolveIPv4(host)
+        let hosts = Self.prewarmHosts
+        Task.detached(priority: .utility) {
+            let chunkSize = 6
+            var idx = 0
+            while idx < hosts.count {
+                let end = min(idx + chunkSize, hosts.count)
+                let slice = Array(hosts[idx..<end])
+                await withTaskGroup(of: Void.self) { group in
+                    for h in slice {
+                        group.addTask {
+                            _ = await self.resolveIPv4(h)
+                        }
+                    }
+                }
+                idx = end
             }
         }
     }
@@ -65,15 +78,48 @@ final class DohResolver {
             return hit
         }
 
-        for base in ["https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"] {
-            if let ip = await queryDoh(baseUrl: base, host: normalized) {
-                lock.lock()
-                cache[normalized] = CacheEntry(ip: ip, expiry: Date().addingTimeInterval(1800))
+        var isLeader = false
+        let waiterResult: String? = await withCheckedContinuation { continuation in
+            lock.lock()
+            if let hit = cache[normalized], hit.expiry > Date() {
                 lock.unlock()
-                return ip
+                continuation.resume(returning: hit.ip)
+                return
+            }
+            if inflight[normalized] != nil {
+                inflight[normalized]?.append(continuation)
+                lock.unlock()
+            } else {
+                inflight[normalized] = []
+                isLeader = true
+                lock.unlock()
+                continuation.resume(returning: nil)
             }
         }
-        return nil
+
+        if !isLeader {
+            return waiterResult
+        }
+
+        var resolved: String? = nil
+        for base in ["https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"] {
+            if let ip = await queryDoh(baseUrl: base, host: normalized) {
+                resolved = ip
+                break
+            }
+        }
+
+        lock.lock()
+        if let ip = resolved {
+            cache[normalized] = CacheEntry(ip: ip, expiry: Date().addingTimeInterval(1800))
+        }
+        let waiters = inflight.removeValue(forKey: normalized) ?? []
+        lock.unlock()
+
+        for waiter in waiters {
+            waiter.resume(returning: resolved)
+        }
+        return resolved
     }
 
     func resolveIPv4Sync(_ host: String, timeout: TimeInterval = 1.5) -> String? {
